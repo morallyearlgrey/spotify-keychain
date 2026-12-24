@@ -379,11 +379,16 @@ String ssid, password, backend, deviceKey;
 bool setupMode=false, screenOn=true, wasConnected=false, playing=false, hasFrame=false;
 unsigned long restartAt=0,lastPoll=0,lastRetry=0,lastTick=0,progressAt=0,pressedAt=0,lastGoodState=0;
 bool wasPressed=false,longHandled=false;
-int appliedVersion=-1,brightness=200;
+int appliedVersion=-1,frameVersion=-1,ackPendingVersion=-1,brightness=200;
+unsigned long lastAckAttempt=0,pollDelay=2500;
+bool frameComplete=false,playbackStale=false,lastAssetsFinished=false;
+uint32_t progressBudget=45000;
+uint8_t lastAssetMask=0;
 String lastTrack="",lastMode="",lastTitle="";
-String lastBackground="";
+String lastBackground="",lastPrimary="",lastSecondary="",lastAssetPaths="",lastSongTitle="",lastArtist="";
 uint32_t baseProgress=0,totalDuration=0;
 const uint16_t BG=0x10C2, GREEN=0x6D51, WHITE=0xFFFF, MUTED=0xAD95;
+uint16_t displayBg=BG,displayAccent=0x1EE7,displayFg=WHITE,displayMuted=MUTED,textBg=BG;
 const int BL=43, BUTTON=5, BOOT_BUTTON=0;
 // Reuse one small sprite rather than buffering the whole LCD.
 GFXcanvas16 cassetteReel(60,60);
@@ -392,10 +397,17 @@ String cassetteLines[40],cassetteStatus="";
 int cassetteLineCount=0,cassettePage=-1;
 uint32_t cassetteStarted=0,cassetteAnimatedAt=0;
 float cassetteAngle=0;
-struct CassetteReply { int status; String* body; };
-QueueHandle_t cassetteReplies=nullptr;
-TaskHandle_t cassetteNetwork=nullptr;
-bool cassettePollPending=false;
+// Network tasks pass owned buffers through queues; only loop() touches the LCD.
+enum NetworkCommandType : uint8_t { POLL_STATE=1, ACK_FRAME=2 };
+struct NetworkCommand { uint8_t type; int version; bool forceAssets; bool renderAssets; };
+struct NetworkReply {
+ uint8_t type; int status; int version; String* body; String* cover; String* code;
+ bool finished; bool assetsIncluded; bool coverExpected; bool codeExpected;
+ unsigned long retryAfterMs;
+};
+QueueHandle_t networkCommands=nullptr,networkReplies=nullptr;
+TaskHandle_t networkTask=nullptr;
+bool statePollPending=false;
 const char FORM[] PROGMEM = R"HTML(<!doctype html><html lang="en"><meta name="viewport" content="width=device-width, initial-scale=1"><title>pocket. setup</title><style>body{font:16px system-ui;background:#e8f1ec;color:#243c2d;max-width:440px;margin:40px auto;padding:20px}h1{font-size:42px;letter-spacing:-2px}label{display:block;margin:20px 0 7px}input,button{box-sizing:border-box;width:100%;padding:14px;border:1px solid white;border-radius:12px;font:inherit}button{background:#264d35;color:white;margin-top:24px}p{line-height:1.6;font-size:14px}</style><h1>A small connection.</h1><p>Enter the hotspot your keychain should join, your private device key, and your public website address.</p><form action="/save" method="post"><label>Hotspot name</label><input name="ssid" maxlength="32" required><label>Hotspot password</label><input name="password" type="password" minlength="8" maxlength="63" required><label>Website address (HTTPS)</label><input name="backend" type="url" placeholder="https://your-project.vercel.app" maxlength="200" required><label>Device key</label><input name="key" type="password" minlength="64" maxlength="64" required><button>Save and connect</button></form><p>Your hotspot password stays on the ESP32. After saving, return to your usual network and enable your hotspot.</p></html>)HTML";
 
 String asciiText(String s){
@@ -403,7 +415,7 @@ String asciiText(String s){
 }
 void line(String value,int x,int y,int size=2,uint16_t color=WHITE,int maxChars=18){
  lcd.setFont(nullptr);
- lcd.setTextWrap(false);lcd.setTextSize(size);lcd.setTextColor(color,BG);lcd.setCursor(x,y);
+ lcd.setTextWrap(false);lcd.setTextSize(size);lcd.setTextColor(color,textBg);lcd.setCursor(x,y);
  value=asciiText(value);if(value.length()>(size_t)maxChars)value=value.substring(0,maxChars-1)+".";lcd.print(value);
 }
 uint16_t cassetteColor(String hex){
@@ -420,7 +432,7 @@ void cassetteSmall(String value,int x,int y,uint16_t color){
 }
 String timeLabel(uint32_t ms);
 uint32_t currentProgress(){
- uint32_t elapsed=playing?min(millis()-progressAt,45000UL):0;
+ uint32_t elapsed=playing?min(millis()-progressAt,progressBudget):0;
  return min(totalDuration,baseProgress+elapsed);
 }
 void prepareCassetteLabel(String caption){
@@ -512,8 +524,56 @@ void renderCassette(JsonDocument& doc){
  prepareCassetteLabel(title.length()?title+(artist.length()?" by "+artist:""):"Open Spotify and play a song");
  cassetteStatus="";cassetteSmall("SIDE A",198,300,cassetteFg);
 }
+uint16_t displayColor(String value,const char* fallback){
+ if(value.length()!=7||value[0]!='#')value=fallback;
+ for(int i=1;i<7;i++)if(!isxdigit((unsigned char)value[i])){value=fallback;break;}
+ uint32_t rgb=strtoul(value.c_str()+1,nullptr,16);
+ return lcd.color565((rgb>>16)&255,(rgb>>8)&255,rgb&255);
+}
+float displayLuminance(uint16_t color){
+ float r=((color>>11)&31)/31.0f,g=((color>>5)&63)/63.0f,b=(color&31)/31.0f;
+ r=r<=0.04045f?r/12.92f:powf((r+0.055f)/1.055f,2.4f);
+ g=g<=0.04045f?g/12.92f:powf((g+0.055f)/1.055f,2.4f);
+ b=b<=0.04045f?b/12.92f:powf((b+0.055f)/1.055f,2.4f);
+ return r*0.2126f+g*0.7152f+b*0.0722f;
+}
+void displayColors(JsonDocument& doc){
+ String value=doc["primary_color"]|"#101714";
+ displayBg=displayColor(value,"#101714");displayAccent=displayColor(doc["secondary_color"]|"#1ed760","#1ed760");
+ float background=displayLuminance(displayBg);
+ displayFg=background>0.179f?0x0000:WHITE;
+ displayMuted=displayFg==WHITE?lcd.color565(210,214,210):lcd.color565(48,52,48);
+ float muted=displayLuminance(displayMuted);
+ if((max(background,muted)+0.05f)/(min(background,muted)+0.05f)<4.5f)displayMuted=displayFg;
+ textBg=displayBg;
+}
+void spotifyMark(int x,int y,uint16_t fg,uint16_t bg){
+ lcd.fillCircle(x+8,y+8,8,fg);
+ for(int wave=0;wave<3;wave++){
+  float half=5.7f-wave*.9f;int previousX=0,previousY=0;
+  for(int step=0;step<=12;step++){
+   float t=-1.0f+step/6.0f;int px=x+8+(int)roundf(t*half),py=y+6+wave*3-(int)roundf((1-t*t)*1.3f);
+   if(step){lcd.drawLine(previousX,previousY,px,py,bg);lcd.drawLine(previousX,previousY+1,px,py+1,bg);}
+   previousX=px;previousY=py;
+  }
+ }
+}
+void wrappedTitle(String value,int x,int y,int width,int maxLines=3,int preferredSize=2){
+ value=asciiText(value);value.replace('\n',' ');value.replace('\r',' ');value.trim();
+ int size=preferredSize;if(size==2&&value.length()>(size_t)(width/12*2))size=1;
+ int columns=width/(6*size),lines=size==2?min(maxLines,2):maxLines;
+ for(int row=0;row<lines&&value.length();row++){
+  int count=min((int)value.length(),columns),split=count;
+  if(count<(int)value.length()){
+   int space=value.lastIndexOf(' ',count);if(space>columns/2)split=space;
+  }
+  String part=value.substring(0,split);value=value.substring(split);value.trim();
+  if(row==lines-1&&value.length()){part=part.substring(0,max(0,columns-1))+".";}
+  line(part,x,y+row*(8*size+3),size,displayFg,columns);
+ }
+}
 void notice(String title,String detail){
- if(!screenOn)return;lcd.fillScreen(BG);line("pocket.",16,18,3,GREEN);line(title,16,100,2,WHITE,17);
+ if(!screenOn)return;textBg=BG;lcd.fillScreen(BG);line("pocket.",16,18,3,GREEN);line(title,16,100,2,WHITE,17);
  lcd.setTextWrap(true);lcd.setTextSize(1);lcd.setTextColor(MUTED);lcd.setCursor(16,138);lcd.print(detail);
 }
 bool jpegOutput(int16_t x,int16_t y,uint16_t w,uint16_t h,uint16_t* bitmap){
@@ -526,141 +586,232 @@ void progress(){
  if(!screenOn||!hasFrame)return;
  if(lastMode=="cassette"){cassetteProgress();return;}
  if(lastMode!="now_playing")return;
- uint32_t elapsed=playing ? min(millis()-progressAt,45000UL) : 0;
- uint32_t value=min(totalDuration,baseProgress+elapsed);
- lcd.fillRect(14,281,212,4,0x4A69);
- if(totalDuration)lcd.fillRect(14,281,(uint64_t)value*212/totalDuration,4,WHITE);
- lcd.fillRect(12,293,216,13,BG);line(timeLabel(value),14,294,1,MUTED,10);
- line(timeLabel(totalDuration),190,294,1,MUTED,8);
+ uint32_t value=currentProgress();
+ lcd.fillRect(14,281,212,4,displayMuted);
+ if(totalDuration)lcd.fillRect(14,281,(uint64_t)value*212/totalDuration,4,displayAccent);
+ lcd.fillRect(12,293,216,13,displayBg);line(timeLabel(value),14,294,1,displayMuted,10);
+ line(timeLabel(totalDuration),190,294,1,displayMuted,8);
+ lcd.fillRect(12,307,216,11,displayBg);if(playbackStale||millis()-lastGoodState>=45000)line("Updates paused",14,309,1,displayMuted,30);
 }
 void headers(HTTPClient& http){http.addHeader("Authorization","Bearer "+deviceKey);}
 bool beginRequest(HTTPClient& http,WiFiClientSecure& client,String route){
  client.setCACert(ROOT_CA);client.setTimeout(5);http.setTimeout(6000);http.setConnectTimeout(5000);
  return http.begin(client,backend+route);
 }
-void artwork(String route){
- if(!route.length())return;
- WiFiClientSecure client;HTTPClient http;
- if(!beginRequest(http,client,route))return;headers(http);
- if(http.GET()==200){
-  String bytes=http.getString();
-  if(bytes.length()>0 && bytes.length()<100000)TJpgDec.drawJpg(28,34,(const uint8_t*)bytes.c_str(),bytes.length());
- }
- http.end();
+bool drawAsset(const String* bytes,int x,int y,int maxWidth,int maxHeight){
+ if(!bytes||!bytes->length())return false;
+ uint16_t width=0,height=0;
+ const uint8_t* data=(const uint8_t*)bytes->c_str();
+ if(TJpgDec.getJpgSize(&width,&height,data,bytes->length())!=JDR_OK||!width||!height||width>maxWidth||height>maxHeight)return false;
+ return TJpgDec.drawJpg(x,y,data,bytes->length())==JDR_OK;
 }
-void acknowledge(int version){
- WiFiClientSecure client;HTTPClient http;
- if(!beginRequest(http,client,"/api/device/ack"))return;headers(http);http.addHeader("Content-Type","application/json");
- String payload=String("{\"version\":")+version+",\"firmware\":\"pocket-1.1-cassette\"}";
- int code=http.POST(payload);http.end();if(code==200)appliedVersion=version;
-}
-void renderFrame(JsonDocument& doc){
+bool renderFrame(JsonDocument& doc,const String* cover,const String* code,bool coverExpected,bool codeExpected,bool assetsFinished){
  if(lastMode=="cassette"){
-  renderCassette(doc);hasFrame=true;cassetteTick(true);progress();return;
+  renderCassette(doc);hasFrame=true;cassetteTick(true);progress();return true;
  }
- lcd.fillScreen(BG);
- line(lastMode=="now_playing"?"Spotify / Now playing":lastMode=="playlist"?"Spotify / Playlist":"Spotify / Jam",12,12,1,WHITE,35);
+ displayColors(doc);lcd.fillScreen(displayBg);
+ bool complete=true;
  if(lastMode=="now_playing"){
+  spotifyMark(12,8,displayFg,displayBg);line("Now playing on Spotify",34,12,1,displayFg,34);
   JsonVariant p=doc["playback"];
   if(p.isNull()){
-   line(doc["message"].as<String>().length()?"Updates paused":doc["connected"].as<bool>()?"Nothing playing":"Connect Spotify",14,125,2,WHITE,18);
-   line("Open Spotify and play a song.",14,160,1,MUTED,35);
+   line(String(doc["message"]|"").length()?"Updates paused":doc["connected"].as<bool>()?"Nothing playing":"Connect Spotify",14,125,2,displayFg,18);
+   line("Open Spotify and play a song.",14,160,1,displayMuted,35);
   }else{
-   lcd.fillRect(28,34,184,184,0x2945);line("pocket.",70,112,2,GREEN);
-   artwork(doc["artwork_path"].as<String>());
-   line(p["title"].as<String>(),14,232,2,WHITE,17);
-   line(p["artist"].as<String>(),14,258,1,MUTED,34);
+   lcd.drawRect(28,34,184,184,displayAccent);line("pocket.",70,112,2,displayFg);
+   if(coverExpected&&!drawAsset(cover,28,34,184,184))complete=false;
+   line(p["title"].as<String>(),14,232,2,displayFg,17);
+   line(p["artist"].as<String>(),14,258,1,displayMuted,34);
+  }
+ }else if(lastMode=="playlist"){
+  wrappedTitle(doc["title"]|"add songs to your playlist!",12,7,216,3,1);
+  lcd.drawRect(28,48,184,184,displayAccent);
+  if(coverExpected){if(!drawAsset(cover,28,48,184,184)){line(assetsFinished?"Cover unavailable":"Loading playlist cover",47,134,1,displayMuted,28);complete=false;}}
+  else{line("Playlist cover",78,134,1,displayMuted,24);}
+  line("Scan in Spotify",12,244,1,displayMuted,35);
+  lcd.fillRect(2,256,236,62,displayAccent);lcd.fillRect(4,258,232,58,displayBg);
+  if(codeExpected){
+   if(!drawAsset(code,4,258,232,58)){line(assetsFinished?"Spotify Code unavailable":"Loading Spotify Code",12,280,1,displayFg,35);complete=false;}
+  }else{
+   line("Spotify Code unavailable",12,276,1,displayFg,35);
+   line("Update the playlist link online.",12,295,1,displayMuted,36);
   }
  }else{
+  wrappedTitle(doc["title"]|"join your jam!",12,32,216,3,2);
   int n=doc["qr"]["size"]|0;
   if(n>0&&n<=100){
    int scale=216/(n+8),side=(n+8)*scale;
-   int x=(240-side)/2,y=34+(216-side)/2;lcd.fillRect(x,y,side,side,WHITE);
+   int x=(240-side)/2,y=78+(216-side)/2;
+   lcd.fillRect(x-4,y-4,side+8,side+8,displayAccent);lcd.fillRect(x,y,side,side,WHITE);
    for(int row=0;row<n;row++){
     String packed=doc["qr"]["rows"][row].as<String>();
+    if(packed.length()<(size_t)((n+3)/4)){complete=false;break;}
     for(int col=0;col<n;col++){
-     char c=packed[col/4];int nibble=(c>='a')?c-'a'+10:c-'0';
+     char c=packed[col/4];int nibble=(c>='a'&&c<='f')?c-'a'+10:(c>='0'&&c<='9')?c-'0':0;
      if(nibble & (1<<(3-col%4)))lcd.fillRect(x+(col+4)*scale,y+(row+4)*scale,scale,scale,0);
     }
    }
-   String title=doc["title"].as<String>();line(title,12,265,2,WHITE,18);
-   if(title.length()>18)line(title.substring(18),12,284,1,MUTED,34);
-   line("Scan to open in Spotify",44,306,1,MUTED,30);
-  }else{line("Add an invitation",14,130,2,WHITE,18);line("Choose a link on your website.",14,166,1,MUTED,35);}
+   line("Scan to join in Spotify",48,306,1,displayMuted,30);
+  }else{line("Add an invitation",14,130,2,displayFg,18);line("Choose a link on your website.",14,166,1,displayMuted,35);}
  }
- hasFrame=true;progress();
+ hasFrame=true;progress();return complete;
 }
-void applyState(int status,const String& body){
+void headers(HTTPClient& http);
+bool ensureNetwork();
+bool queueAck(int version){
+ if(!ensureNetwork()||ackPendingVersion>=0||millis()-lastAckAttempt<2500)return false;
+ NetworkCommand command={ACK_FRAME,version,false,false};
+ if(xQueueSendToFront(networkCommands,&command,0)!=pdTRUE)return false;
+ ackPendingVersion=version;lastAckAttempt=millis();return true;
+}
+void applyState(NetworkReply& reply){
+ int status=reply.status;
  if(status!=200){
-  if(status==401){notice("Device key expired","Hold the screen or BOOT button for 4 seconds to enter a new key.");hasFrame=false;}
-  if(status!=401 && !hasFrame)notice("Website unavailable","Check the public HTTPS address and internet access. Hold button for setup.");
+  pollDelay=reply.retryAfterMs?reply.retryAfterMs:min(60000UL,max(5000UL,pollDelay*2));
+  if(status==401){notice("Device key expired","Hold the screen or BOOT button for 4 seconds to enter a new key.");hasFrame=false;frameComplete=false;}
+  if(status!=401&&!hasFrame)notice("Website unavailable","Check the public HTTPS address and internet access. Hold button for setup.");
   return;
  }
- if(body.length()>24000)return;
- JsonDocument doc;if(deserializeJson(doc,body))return;
+ if(!reply.body||reply.body->length()>24000)return;
+ JsonDocument doc;if(deserializeJson(doc,*reply.body))return;
  int version=doc["version"]|0;
- String mode=doc["mode"].as<String>(),track=doc["playback"]["track_id"].as<String>();
+ String mode=String(doc["mode"]|""),track=String(doc["playback"]["track_id"]|"");
  if(mode!="now_playing"&&mode!="cassette"&&mode!="playlist"&&mode!="jam")return;
- String background=doc["playback"]["background_color"].as<String>();
- bool redraw=!hasFrame||version!=appliedVersion||track!=lastTrack||mode!=lastMode||String(doc["title"].as<String>())!=lastTitle||background!=lastBackground;
+ pollDelay=constrain(doc["poll_after_ms"]|2500UL,1000UL,120000UL);
+ String background=String(doc["playback"]["background_color"]|"");
+ String primary=doc["primary_color"]|"#101714",secondary=doc["secondary_color"]|"#1ed760";
+ String song=String(doc["playback"]["title"]|""),artist=String(doc["playback"]["artist"]|"");
+ String paths=String(doc["artwork_path"]|"")+"|"+String(doc["playlist_artwork_path"]|"")+"|"+String(doc["spotify_code_path"]|"")+"|"+String(doc["playback"]["artwork"]|"");
+ bool changed=version!=frameVersion||track!=lastTrack||mode!=lastMode||String(doc["title"]|"")!=lastTitle||background!=lastBackground||primary!=lastPrimary||secondary!=lastSecondary||paths!=lastAssetPaths||song!=lastSongTitle||artist!=lastArtist;
+ uint8_t mask=(reply.cover&&reply.cover->length()?1:0)|(reply.code&&reply.code->length()?2:0);
+ bool redraw=!hasFrame||changed||(reply.assetsIncluded&&(mask!=lastAssetMask||(!frameComplete&&reply.finished!=lastAssetsFinished)));
  brightness=constrain(doc["brightness"]|200,0,255);if(screenOn)analogWrite(BL,brightness);
  playing=doc["playback"]["is_playing"]|false;baseProgress=doc["playback"]["progress_ms"]|0;
- totalDuration=doc["playback"]["duration_ms"]|0;progressAt=millis();lastGoodState=millis();
+ totalDuration=doc["playback"]["duration_ms"]|0;progressAt=millis();progressBudget=45000;
+ playbackStale=doc["stale"]|false;lastGoodState=playbackStale?millis()-45001:millis();
  if(playing){
-  struct timeval tv;gettimeofday(&tv,nullptr);
-  int64_t nowMs=(int64_t)tv.tv_sec*1000+tv.tv_usec/1000;
+  struct timeval tv;gettimeofday(&tv,nullptr);int64_t nowMs=(int64_t)tv.tv_sec*1000+tv.tv_usec/1000;
   int64_t fetched=doc["playback"]["fetched_at"]|nowMs;
-  baseProgress+=constrain((int)(nowMs-fetched),0,30000);
+  uint32_t age=(uint32_t)max((int64_t)0,min((int64_t)45000,nowMs-fetched));
+  baseProgress=min(totalDuration,baseProgress+age);progressBudget=45000-age;
  }
- lastTrack=track;lastMode=mode;lastTitle=doc["title"].as<String>();lastBackground=background;
- if(screenOn && redraw)renderFrame(doc);
- if(screenOn && hasFrame && version!=appliedVersion)acknowledge(version);
+ lastTrack=track;lastMode=mode;lastTitle=String(doc["title"]|"");lastBackground=background;
+ lastPrimary=primary;lastSecondary=secondary;lastAssetPaths=paths;lastSongTitle=song;lastArtist=artist;
+ if(screenOn&&redraw){
+  frameComplete=renderFrame(doc,reply.cover,reply.code,reply.coverExpected,reply.codeExpected,reply.finished);
+  frameVersion=version;lastAssetMask=mask;lastAssetsFinished=reply.finished;
+ }
+ if(screenOn&&hasFrame&&frameComplete&&version!=appliedVersion)queueAck(version);
 }
-void fetchState(){
+void releaseReply(NetworkReply& reply){delete reply.body;delete reply.cover;delete reply.code;}
+bool validAssetPath(const String& path){return path.startsWith("/api/device/")&&path.length()<1200&&path.indexOf("..")<0&&path.indexOf('\r')<0&&path.indexOf('\n')<0;}
+// HTTPClient handles chunked transfer framing, while this sink caps allocation.
+class BoundedResponse : public Stream {
+ String& bytes;size_t maximum;
+ public:
+ BoundedResponse(String& target,size_t limit):bytes(target),maximum(limit){}
+ int available(){return 0;}int read(){return -1;}int peek(){return -1;}void flush(){}
+ size_t write(uint8_t value){return write(&value,1);}
+ size_t write(const uint8_t* data,size_t length){
+  if(length>maximum-bytes.length())return 0;
+  return bytes.concat((const char*)data,(unsigned int)length)?length:0;
+ }
+};
+bool readResponse(HTTPClient& http,String& bytes,size_t maximum){
+ bytes="";int length=http.getSize();if(length==0||length>(int)maximum)return false;
+ bytes.reserve(length>0?length:min((size_t)4096,maximum));
+ BoundedResponse target(bytes,maximum);int received=http.writeToStream(&target);
+ if(received<0||!bytes.length()||bytes.length()>maximum){bytes="";return false;}
+ return true;
+}
+bool fetchAsset(const String& route,String& bytes,size_t maximum){
+ bytes="";if(!validAssetPath(route))return false;
  WiFiClientSecure client;HTTPClient http;
- if(!beginRequest(http,client,"/api/device/state"))return;headers(http);
- int status=http.GET();String body=status==200?http.getString():"";http.end();
- applyState(status,body);
+ if(!beginRequest(http,client,route))return false;headers(http);
+ bool ok=http.GET()==200&&readResponse(http,bytes,maximum);http.end();return ok;
 }
-// Only the cassette uses a network worker, keeping reel drawing independent of HTTPS latency.
-// The worker never touches the display or playback globals; the loop owns all rendering.
-void cassetteNetworkWorker(void*){
+void sendStateReply(int status,const String& body,bool finished,bool included,bool coverExpected,bool codeExpected,const String& cover,const String& code,unsigned long retry=0){
+ NetworkReply reply={POLL_STATE,status,-1,status==200?new String(body):nullptr,
+  included&&cover.length()?new String(cover):nullptr,included&&code.length()?new String(code):nullptr,
+  finished,included,coverExpected,codeExpected,retry};
+ if(xQueueSend(networkReplies,&reply,portMAX_DELAY)!=pdTRUE)releaseReply(reply);
+}
+void networkWorker(void*){
+ String coverKey="",codeKey="",coverBytes="",codeBytes="",lastFrameKey="";
+ unsigned long coverRetryAt=0,codeRetryAt=0;
  for(;;){
-  ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
-  CassetteReply reply={-1,nullptr};
+  NetworkCommand command;if(xQueueReceive(networkCommands,&command,portMAX_DELAY)!=pdTRUE)continue;
+  if(command.type==ACK_FRAME){
+   int status=-1;WiFiClientSecure client;HTTPClient http;
+   if(beginRequest(http,client,"/api/device/ack")){
+    headers(http);http.addHeader("Content-Type","application/json");
+    status=http.POST(String("{\"version\":")+command.version+",\"firmware\":\"pocket-1.2-colors\"}");http.end();
+   }
+   NetworkReply reply={ACK_FRAME,status,command.version,nullptr,nullptr,nullptr,true,false,false,false,0};
+   xQueueSend(networkReplies,&reply,portMAX_DELAY);continue;
+  }
+  int status=-1;String body="";unsigned long retry=0;
   {
    WiFiClientSecure client;HTTPClient http;
    if(beginRequest(http,client,"/api/device/state")){
-    headers(http);reply.status=http.GET();
-    if(reply.status==200){
-     String body=http.getString();
-     if(body.length()<=24000)reply.body=new String(body);else reply.status=502;
-    }
+    const char* watched[]={"Retry-After"};http.collectHeaders(watched,1);headers(http);status=http.GET();
+    if(status==200&&!readResponse(http,body,24000))status=502;
+    if(status==429){long seconds=http.header("Retry-After").toInt();retry=constrain(seconds>0?seconds*1000UL:15000UL,2500UL,120000UL);}
     http.end();
    }
   }
-  if(xQueueSend(cassetteReplies,&reply,portMAX_DELAY)!=pdTRUE)delete reply.body;
+  if(status!=200){sendStateReply(status,body,true,false,false,false,"","",retry);continue;}
+  JsonDocument doc;if(deserializeJson(doc,body)){sendStateReply(502,"",true,false,false,false,"","");continue;}
+  String mode=String(doc["mode"]|"");int version=doc["version"]|0;
+  String coverPath=mode=="playlist"?String(doc["playlist_artwork_path"]|""):mode=="now_playing"?String(doc["artwork_path"]|""):"";
+  String codePath=mode=="playlist"?String(doc["spotify_code_path"]|""):"";
+  bool coverExpected=coverPath.length(),codeExpected=codePath.length();
+  String identity=String(version)+"|"+mode+"|"+String(doc["playback"]["track_id"]|"")+"|"+String(doc["title"]|"")+"|"+String(doc["playback"]["background_color"]|"")+"|"+String(doc["playback"]["title"]|"")+"|"+String(doc["playback"]["artist"]|"")+"|"+String(doc["playback"]["artwork"]|"");
+  bool include=command.renderAssets&&(command.forceAssets||identity!=lastFrameKey);
+  if(!include){sendStateReply(200,body,true,false,coverExpected,codeExpected,"","");continue;}
+  String nextCoverKey=coverPath+(mode=="playlist"?"|"+String(version):"|"+String(doc["playback"]["artwork"]|"")),nextCodeKey=codePath+"|"+String(version);
+  if(nextCoverKey!=coverKey){coverKey=nextCoverKey;coverBytes="";coverRetryAt=0;}
+  if(nextCodeKey!=codeKey){codeKey=nextCodeKey;codeBytes="";codeRetryAt=0;}
+  bool fetchCover=coverExpected&&!coverBytes.length()&&(coverRetryAt==0||(int32_t)(millis()-coverRetryAt)>=0);
+  bool fetchCode=codeExpected&&!codeBytes.length()&&(codeRetryAt==0||(int32_t)(millis()-codeRetryAt)>=0);
+  // Publish metadata immediately; a slow image request must not hold up the title/timer.
+  if(fetchCover||fetchCode)sendStateReply(200,body,false,true,coverExpected,codeExpected,coverBytes,codeBytes);
+  if(fetchCover&&!fetchAsset(coverPath,coverBytes,70000))coverRetryAt=millis()+10000;
+  if(fetchCode&&!fetchAsset(codePath,codeBytes,30000))codeRetryAt=millis()+10000;
+  sendStateReply(200,body,true,true,coverExpected,codeExpected,coverBytes,codeBytes);lastFrameKey=identity;
  }
 }
-bool pollCassette(){
- if(cassettePollPending)return true;
- if(!cassetteReplies){
-  cassetteReplies=xQueueCreate(1,sizeof(CassetteReply));if(!cassetteReplies)return false;
-  if(xTaskCreate(cassetteNetworkWorker,"cassette-http",8192,nullptr,1,&cassetteNetwork)!=pdPASS){
-   vQueueDelete(cassetteReplies);cassetteReplies=nullptr;cassetteNetwork=nullptr;return false;
+bool ensureNetwork(){
+ if(networkTask)return true;
+ networkCommands=xQueueCreate(3,sizeof(NetworkCommand));networkReplies=xQueueCreate(2,sizeof(NetworkReply));
+ if(!networkCommands||!networkReplies){if(networkCommands)vQueueDelete(networkCommands);if(networkReplies)vQueueDelete(networkReplies);networkCommands=nullptr;networkReplies=nullptr;return false;}
+ if(xTaskCreatePinnedToCore(networkWorker,"pocket-http",12288,nullptr,1,&networkTask,0)!=pdPASS){
+  vQueueDelete(networkCommands);vQueueDelete(networkReplies);networkCommands=nullptr;networkReplies=nullptr;networkTask=nullptr;return false;
+ }
+ return true;
+}
+void pollState(){
+ if(statePollPending)return;
+ if(!ensureNetwork()){if(!hasFrame)notice("Low memory","Restart the keychain and try again.");return;}
+ NetworkCommand command={POLL_STATE,-1,!hasFrame||!frameComplete,screenOn};
+ if(xQueueSend(networkCommands,&command,0)==pdTRUE)statePollPending=true;
+}
+void receiveNetwork(){
+ if(!networkReplies)return;NetworkReply reply;
+ while(xQueueReceive(networkReplies,&reply,0)==pdTRUE){
+  if(reply.type==ACK_FRAME){
+   if(reply.status==200)appliedVersion=reply.version;
+   if(ackPendingVersion==reply.version)ackPendingVersion=-1;
+  }else{
+   if(reply.finished)statePollPending=false;
+   if(!setupMode)applyState(reply);
   }
+  releaseReply(reply);
  }
- cassettePollPending=true;xTaskNotifyGive(cassetteNetwork);return true;
-}
-void receiveCassetteState(){
- if(!cassetteReplies)return;CassetteReply reply;
- if(xQueueReceive(cassetteReplies,&reply,0)!=pdTRUE)return;
- cassettePollPending=false;
- if(!setupMode)applyState(reply.status,reply.body?*reply.body:String(""));
- delete reply.body;
+ if(!setupMode&&screenOn&&hasFrame&&frameComplete&&frameVersion!=appliedVersion)queueAck(frameVersion);
 }
 void startPortal(){
- setupMode=true;screenOn=true;lcd.enableDisplay(true);analogWrite(BL,200);
+ setupMode=true;screenOn=true;textBg=BG;lcd.enableDisplay(true);analogWrite(BL,200);
  WiFi.disconnect();WiFi.mode(WIFI_AP);
  char suffix[7];snprintf(suffix,sizeof(suffix),"%06X",(uint32_t)(ESP.getEfuseMac()&0xFFFFFF));
  String apName="Keychain-Setup-"+String(suffix);
@@ -696,7 +847,7 @@ void buttons(){
  if(down&&!longHandled&&millis()-pressedAt>=4000){longHandled=true;if(!setupMode)startPortal();}
  if(!down&&wasPressed&&!longHandled&&millis()-pressedAt>=50&&!setupMode){
   screenOn=!screenOn;lcd.enableDisplay(screenOn);analogWrite(BL,screenOn?brightness:0);
-  if(screenOn){hasFrame=false;lastPoll=0;}
+  if(screenOn){hasFrame=false;frameComplete=false;lastPoll=0;}
  }
  wasPressed=down;
 }
@@ -712,7 +863,7 @@ void setup(){
 }
 void loop(){
  buttons();
- receiveCassetteState();
+ receiveNetwork();
  if(setupMode){portal.handleClient();if(restartAt && (int32_t)(millis()-restartAt)>=0)ESP.restart();delay(2);return;}
  bool connected=WiFi.status()==WL_CONNECTED;
  if(connected&&!wasConnected){if(!hasFrame)notice("Wi-Fi connected","Synchronizing the clock, then connecting to your website. Hold button for setup.");configTime(0,0,"pool.ntp.org","time.cloudflare.com");lastPoll=0;}
@@ -721,12 +872,12 @@ void loop(){
   if(millis()-lastRetry>15000){lastRetry=millis();WiFi.reconnect();}
  }
  wasConnected=connected;
- if(connected&&time(nullptr)>1700000000&&(lastPoll==0||millis()-lastPoll>=5000)){
+ if(connected&&time(nullptr)>1700000000&&(lastPoll==0||millis()-lastPoll>=pollDelay)){
   lastPoll=millis();
-  if(lastMode!="cassette"||!hasFrame||!pollCassette())fetchState();
+  pollState();
  }
  cassetteTick();
- if(millis()-lastTick>=1000){lastTick=millis();progress();}
+ if(millis()-lastTick>=200){lastTick=millis();progress();}
  delay(5);
 }
 

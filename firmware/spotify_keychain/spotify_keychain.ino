@@ -1,0 +1,732 @@
+// pocket. — XIAO ESP32-S3 + 240x320 ST7789 LCD
+// Install: Adafruit GFX Library, Adafruit ST7735 and ST7789 Library,
+// ArduinoJson (7.x), TJpg_Decoder. Select board XIAO_ESP32S3.
+// On first start, join the password-protected network shown on the LCD.
+// No Spotify credentials or Supabase server keys belong in this sketch.
+#include <SPI.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_ST7789.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <Preferences.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
+#include <ArduinoJson.h>
+#include <TJpg_Decoder.h>
+#include <time.h>
+#include <sys/time.h>
+#include <math.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <freertos/task.h>
+
+const char ROOT_CA[] PROGMEM = R"PEM(
+-----BEGIN CERTIFICATE-----
+MIIFazCCA1OgAwIBAgIRAIIQz7DSQONZRGPgu2OCiwAwDQYJKoZIhvcNAQELBQAwTzELMAkG
+A1UEBhMCVVMxKTAnBgNVBAoTIEludGVybmV0IFNlY3VyaXR5IFJlc2VhcmNoIEdyb3VwMRUw
+EwYDVQQDEwxJU1JHIFJvb3QgWDEwHhcNMTUwNjA0MTEwNDM4WhcNMzUwNjA0MTEwNDM4WjBP
+MQswCQYDVQQGEwJVUzEpMCcGA1UEChMgSW50ZXJuZXQgU2VjdXJpdHkgUmVzZWFyY2ggR3Jv
+dXAxFTATBgNVBAMTDElTUkcgUm9vdCBYMTCCAiIwDQYJKoZIhvcNAQEBBQADggIPADCCAgoC
+ggIBAK3oJHP0FDfzm54rVygch77ct984kIxuPOZXoHj3dcKi/vVqbvYATyjb3miGbESTtrFj
+/RQSa78f0uoxmyF+0TM8ukj13Xnfs7j/EvEhmkvBioZxaUpmZmyPfjxwv60pIgbz5MDmgK7i
+S4+3mX6UA5/TR5d8mUgjU+g4rk8Kb4Mu0UlXjIB0ttov0DiNewNwIRt18jA8+o+u3dpjq+sW
+T8KOEUt+zwvo/7V3LvSye0rgTBIlDHCNAymg4VMk7BPZ7hm/ELNKjD+Jo2FR3qyHB5T0Y3Hs
+LuJvW5iB4YlcNHlsdu87kGJ55tukmi8mxdAQ4Q7e2RCOFvu396j3x+UCB5iPNgiV5+I3lg02
+dZ77DnKxHZu8A/lJBdiB3QW0KtZB6awBdpUKD9jf1b0SHzUvKBds0pjBqAlkd25HN7rOrFle
+aJ1/ctaJxQZBKT5ZPt0m9STJEadao0xAH0ahmbWnOlFuhjuefXKnEgV4We0+UXgVCwOPjdAv
+BbI+e0ocS3MFEvzG6uBQE3xDk3SzynTnjh8BCNAw1FtxNrQHusEwMFxIt4I7mKZ9YIqioymC
+zLq9gwQbooMDQaHWBfEbwrbwqHyGO0aoSCqI3Haadr8faqU9GY/rOPNk3sgrDQoo//fb4hVC
+1CLQJ13hef4Y53CIrU7m2Ys6xt0nUW7/vGT1M0NPAgMBAAGjQjBAMA4GA1UdDwEB/wQEAwIB
+BjAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBR5tFnme7bl5AFzgAiIyBpY9umbbjANBgkq
+hkiG9w0BAQsFAAOCAgEAVR9YqbyyqFDQDLHYGmkgJykIrGF1XIpu+ILlaS/V9lZLubhzEFnT
+IZd+50xx+7LSYK05qAvqFyFWhfFQDlnrzuBZ6brJFe+GnY+EgPbk6ZGQ3BebYhtF8GaV0nxv
+wuo77x/Py9auJ/GpsMiu/X1+mvoiBOv/2X/qkSsisRcOj/KKNFtY2PwByVS5uCbMiogziUwt
+hDyC3+6WVwW6LLv3xLfHTjuCvjHIInNzktHCgKQ5ORAzI4JMPJ+GslWYHb4phowim57iaztX
+OoJwTdwJx4nLCgdNbOhdjsnvzqvHu7UrTkXWStAmzOVyyghqpZXjFaH3pO3JLF+l+/+sKAIu
+vtd7u+Nxe5AW0wdeRlN8NwdCjNPElpzVmbUq4JUagEiuTDkHzsxHpFKVK7q4+63SM1N95R1N
+bdWhscdCb+ZAJzVcoyi3B43njTOQ5yOf+1CceWxG1bQVs5ZufpsMljq4Ui0/1lvh+wjChP4k
+qKOJ2qxq4RgqsahDYVvTH9w7jXbyLeiNdd8XM2w9U/t7y0Ff/9yi0GE44Za4rF2LN9d11TPA
+mRGunUHBcnWEvgJBQl9nJEiU0Zsnvgc/ubhPgXRR4Xq37Z0j4r7g1SgEEzwxA57demyPxgcY
+xn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
+-----END CERTIFICATE-----
+-----BEGIN CERTIFICATE-----
+MIIFVzCCAz+gAwIBAgINAgPlk28xsBNJiGuiFzANBgkqhkiG9w0BAQwFADBHMQswCQYDVQQG
+EwJVUzEiMCAGA1UEChMZR29vZ2xlIFRydXN0IFNlcnZpY2VzIExMQzEUMBIGA1UEAxMLR1RT
+IFJvb3QgUjEwHhcNMTYwNjIyMDAwMDAwWhcNMzYwNjIyMDAwMDAwWjBHMQswCQYDVQQGEwJV
+UzEiMCAGA1UEChMZR29vZ2xlIFRydXN0IFNlcnZpY2VzIExMQzEUMBIGA1UEAxMLR1RTIFJv
+b3QgUjEwggIiMA0GCSqGSIb3DQEBAQUAA4ICDwAwggIKAoICAQC2EQKLHuOhd5s73L+UPreV
+p0A8of2C+X0yBoJx9vaMf/vo27xqLpeXo4xL+Sv2sfnOhB2x+cWX3u+58qPpvBKJXqeqUqv4
+IyfLpLGcY9vXmX7wCl7raKb0xlpHDU0QM+NOsROjyBhsS+z8CZDfnWQpJSMHobTSPS5g4M/S
+CYe7zUjwTcLCeoiKu7rPWRnWr4+wB7CeMfGCwcDfLqZtbBkOtdh+JhpFAz2weaSUKK0Pfybl
+qAj+lug8aJRT7oM6iCsVlgmy4HqMLnXWnOunVmSPlk9orj2XwoSPwLxAwAtcvfaHszVsrBhQ
+f4TgTM2S0yDpM7xSma8ytSmzJSq0SPly4cpk9+aCEI3oncKKiPo4Zor8Y/kB+Xj9e1x3+naH
++uzfsQ55lVe0vSbv1gHR6xYKu44LtcXFilWr06zqkUspzBmkMiVOKvFlRNACzqrOSbTqn3yD
+sEB750Orp2yjj32JgfpMpf/VjsPOS+C12LOORc92wO1AK/1TD7Cn1TsNsYqiA94xrcx36m97
+PtbfkSIS5r762DL8EGMUUXLeXdYWk70paDPvOmbsB4om3xPXV2V4J95eSRQAogB/mqghtqmx
+lbCluQ0WEdrHbEg8QOB+DVrNVjzRlwW5y0vtOUucxD/SVRNuJLDWcfr0wbrM7Rv1/oFB2ACY
+PTrIrnqYNxgFlQIDAQABo0IwQDAOBgNVHQ8BAf8EBAMCAYYwDwYDVR0TAQH/BAUwAwEB/zAd
+BgNVHQ4EFgQU5K8rJnEaK0gnhS9SZizv8IkTcT4wDQYJKoZIhvcNAQEMBQADggIBAJ+qQibb
+C5u+/x6Wki4+omVKapi6Ist9wTrYggoGxval3sBOh2Z5ofmmWJyq+bXmYOfg6LEeQkEzCzc9
+zolwFcq1JKjPa7XSQCGYzyI0zzvFIoTgxQ6KfF2I5DUkzps+GlQebtuyh6f88/qBVRRiClmp
+IgUxPoLW7ttXNLwzldMXG+gnoot7TiYaelpkttGsN/H9oPM47HLwEXWdyzRSjeZ2axfG34ar
+J45JK3VmgRAhpuo+9K4l/3wV3s6MJT/KYnAK9y8JZgfIPxz88NtFMN9iiMG1D53Dn0reWVlH
+xYciNuaCp+0KueIHoI17eko8cdLiA6EfMgfdG+RCzgwARWGAtQsgWSl4vflVy2PFPEz0tv/b
+al8xa5meLMFrUKTX5hgUvYU/Z6tGn6D/Qqc6f1zLXbBwHSs09dR2CQzreExZBfMzQsNhFRAb
+d03OIozUhfJFfbdT6u9AWpQKXCBfTkBdYiJ23//OYb2MI3jSNwLgjt7RETeJ9r/tSQdirpLs
+QBqvFAnZ0E6yove+7u7Y/9waLd64NnHi/Hm3lCXRSHNboTXns5lndcEZOitHTtNCjv0xyBZm
+2tIMPNuzjsmhDYAPexZ3FL//2wmUspO8IFgV6dtxQ/PeEMMA3KgqlbbC1j+Qa3bbbP6MvPJw
+NQzcmRk13NfIRmPVNnGuV/u3gm3c
+-----END CERTIFICATE-----
+-----BEGIN CERTIFICATE-----
+MIICCTCCAY6gAwIBAgINAgPlwGjvYxqccpBQUjAKBggqhkjOPQQDAzBHMQswCQYDVQQGEwJV
+UzEiMCAGA1UEChMZR29vZ2xlIFRydXN0IFNlcnZpY2VzIExMQzEUMBIGA1UEAxMLR1RTIFJv
+b3QgUjQwHhcNMTYwNjIyMDAwMDAwWhcNMzYwNjIyMDAwMDAwWjBHMQswCQYDVQQGEwJVUzEi
+MCAGA1UEChMZR29vZ2xlIFRydXN0IFNlcnZpY2VzIExMQzEUMBIGA1UEAxMLR1RTIFJvb3Qg
+UjQwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAATzdHOnaItgrkO4NcWBMHtLSZ37wWHO5t5GvWvV
+YRg1rkDdc/eJkTBa6zzuhXyiQHY7qca4R9gq55KRanPpsXI5nymfopjTX15YhmUPoYRlBtHc
+i8nHc8iMai/lxKvRHYqjQjBAMA4GA1UdDwEB/wQEAwIBhjAPBgNVHRMBAf8EBTADAQH/MB0G
+A1UdDgQWBBSATNbrdP9JNqPV2Py1PsVq8JQdjDAKBggqhkjOPQQDAwNpADBmAjEA6ED/g94D
+9J+uHXqnLrmvT/aDHQ4thQEd0dlq7A/Cr8deVl5c1RxYIigL9zC2L7F8AjEA8GE8p/SgguMh
+1YQdc4acLa/KNJvxn7kjNuK8YAOdgLOaVsjh4rsUecrNIdSUtUlD
+-----END CERTIFICATE-----
+)PEM";
+
+
+// Handwriting glyphs derived from Kalam Regular using Adafruit fontconvert.
+/*
+Copyright (c) 2014, Indian Type Foundry (info@indiantypefoundry.com).
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded, 
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+
+*/
+const uint8_t PocketHand8ptBitmaps[] PROGMEM = {
+  0x00, 0x23, 0x32, 0x22, 0x26, 0x40, 0xC4, 0x99, 0x99, 0x90, 0x11, 0x06,
+  0x41, 0x7D, 0xEC, 0x32, 0x0C, 0x82, 0x61, 0xFE, 0xE4, 0x11, 0x04, 0x40,
+  0x02, 0x02, 0x0F, 0x3C, 0x24, 0x34, 0x18, 0x0E, 0x0B, 0x93, 0x56, 0x3C,
+  0x20, 0x00, 0xCE, 0x7B, 0x7E, 0x48, 0x89, 0x31, 0x6C, 0x39, 0x30, 0x49,
+  0x1B, 0x22, 0x4C, 0x8D, 0x30, 0xC0, 0x0E, 0x06, 0xC1, 0x30, 0x58, 0x1C,
+  0x06, 0x33, 0x99, 0x9C, 0xDF, 0x1C, 0x70, 0xF8, 0x02, 0x07, 0x0C, 0x18,
+  0x30, 0x20, 0x60, 0x40, 0xC0, 0xC0, 0xC0, 0xC0, 0x40, 0x60, 0x30, 0x0C,
+  0x0C, 0x0E, 0x02, 0x03, 0x03, 0x03, 0x03, 0x02, 0x02, 0x06, 0x0C, 0x08,
+  0x10, 0x20, 0xC0, 0xB6, 0xF4, 0x08, 0x04, 0x02, 0x1F, 0xF1, 0x80, 0x80,
+  0x40, 0x20, 0x4D, 0xA8, 0x0F, 0xC0, 0xB0, 0x04, 0x0C, 0x30, 0x60, 0x83,
+  0x04, 0x18, 0x30, 0xC1, 0x82, 0x0C, 0x10, 0x00, 0x1C, 0x69, 0x93, 0x3C,
+  0x58, 0xA1, 0x46, 0x89, 0xB1, 0xC0, 0x24, 0xB6, 0xD2, 0xDA, 0x00, 0x1C,
+  0xCC, 0x08, 0x30, 0x61, 0x86, 0x18, 0x61, 0x3F, 0xC0, 0x1E, 0x32, 0x03,
+  0x06, 0x0C, 0x38, 0x0E, 0x02, 0x06, 0x1C, 0xF0, 0x18, 0x20, 0xC3, 0x14,
+  0x38, 0x71, 0xBE, 0x04, 0x08, 0x20, 0x0F, 0x8C, 0x04, 0x06, 0x01, 0x80,
+  0x60, 0x18, 0x04, 0x82, 0x26, 0x0E, 0x00, 0x04, 0x18, 0x61, 0x86, 0x0F,
+  0x31, 0xC3, 0x87, 0x19, 0xC0, 0xFA, 0x30, 0x86, 0x10, 0xC6, 0x10, 0xC2,
+  0x08, 0x00, 0x1F, 0x1C, 0xF0, 0x6C, 0x63, 0x60, 0xE0, 0xF0, 0xCC, 0x46,
+  0x66, 0x1E, 0x00, 0x1C, 0x49, 0x16, 0x38, 0xD1, 0x9E, 0x04, 0x08, 0x10,
+  0x40, 0x4C, 0x81, 0x24, 0x23, 0x10, 0x00, 0x06, 0x64, 0xC0, 0x07, 0x1C,
+  0x70, 0xC0, 0x60, 0x38, 0x0E, 0xFF, 0xA0, 0x00, 0x1F, 0xE0, 0x60, 0x30,
+  0x18, 0x30, 0xC6, 0x30, 0x00, 0x39, 0x34, 0x43, 0x18, 0xC2, 0x10, 0x00,
+  0x0C, 0x10, 0x03, 0xE0, 0x38, 0xC1, 0x80, 0x8C, 0xE2, 0x66, 0xCD, 0x31,
+  0x3C, 0x8C, 0xA6, 0x26, 0x99, 0xB2, 0x3B, 0x08, 0x00, 0x30, 0x00, 0x61,
+  0x80, 0xF8, 0x00, 0x0C, 0x1C, 0x14, 0x34, 0x24, 0x27, 0x7E, 0xC6, 0xC6,
+  0x82, 0x82, 0x3F, 0x08, 0xC4, 0x22, 0x31, 0x71, 0xF0, 0xC6, 0x41, 0x21,
+  0xD3, 0x9F, 0x00, 0x06, 0x1F, 0x38, 0x30, 0x60, 0x40, 0xC0, 0xC0, 0xC1,
+  0x46, 0x38, 0x70, 0x1E, 0x09, 0x84, 0x62, 0x1B, 0x0D, 0x06, 0x86, 0xCE,
+  0x7C, 0x18, 0x00, 0x3F, 0x90, 0x08, 0x04, 0x06, 0x03, 0xF1, 0x01, 0x80,
+  0xC0, 0x43, 0x3E, 0x00, 0x3F, 0x20, 0x20, 0x60, 0x60, 0x7E, 0x40, 0xC0,
+  0xC0, 0x80, 0x80, 0x07, 0x18, 0x30, 0x60, 0x40, 0xC0, 0xCE, 0x82, 0x86,
+  0xCA, 0x72, 0x04, 0x04, 0x20, 0x90, 0x48, 0x64, 0x36, 0x13, 0xFF, 0xCC,
+  0x86, 0xC2, 0x61, 0x20, 0x80, 0x24, 0xB6, 0xD2, 0xDA, 0x00, 0x0F, 0x3B,
+  0x02, 0x02, 0x06, 0x04, 0x04, 0x0C, 0x88, 0xC8, 0x30, 0x21, 0x23, 0x26,
+  0x6C, 0x78, 0x70, 0x60, 0xF0, 0xD8, 0x8C, 0x87, 0x20, 0x60, 0x81, 0x06,
+  0x08, 0x10, 0x60, 0xC1, 0x1F, 0xE0, 0x20, 0x23, 0x07, 0x30, 0xE7, 0x1A,
+  0x79, 0x64, 0xB4, 0x4E, 0x4C, 0x44, 0xC0, 0xC8, 0x08, 0x80, 0x80, 0x20,
+  0x90, 0x4C, 0x2E, 0x17, 0x8A, 0x4D, 0x27, 0x9A, 0x85, 0x43, 0xA0, 0x80,
+  0x0E, 0x1B, 0x31, 0x61, 0x41, 0xC1, 0x83, 0x82, 0x86, 0xCC, 0x70, 0x3E,
+  0x63, 0x21, 0x63, 0x66, 0x4C, 0x70, 0xC0, 0xC0, 0x80, 0x80, 0x0E, 0x0D,
+  0x8E, 0x4F, 0x35, 0x9E, 0xCE, 0x25, 0x16, 0x8E, 0x66, 0x1F, 0x00, 0xC0,
+  0x20, 0x3E, 0x63, 0x23, 0x63, 0x6E, 0x58, 0x70, 0xD0, 0xD8, 0x8E, 0x83,
+  0x07, 0x1C, 0x10, 0x30, 0x18, 0x0C, 0x06, 0x02, 0x82, 0xC6, 0x7C, 0xFF,
+  0x84, 0x06, 0x03, 0x01, 0x00, 0x80, 0xC0, 0x60, 0x20, 0x10, 0x08, 0x00,
+  0x23, 0x21, 0x61, 0x61, 0x43, 0x43, 0xC2, 0xC6, 0xC4, 0x4C, 0x38, 0x81,
+  0xC3, 0xC3, 0x46, 0x44, 0x4C, 0x48, 0x78, 0x30, 0x30, 0x20, 0x43, 0x8C,
+  0x19, 0x01, 0x20, 0x34, 0x06, 0x98, 0xF7, 0x1E, 0xA2, 0xF4, 0x5C, 0xD3,
+  0x0E, 0x00, 0x20, 0xCC, 0x63, 0x10, 0x4C, 0x1E, 0x03, 0x00, 0xC0, 0x58,
+  0x32, 0x18, 0xCC, 0x18, 0x41, 0xE0, 0x90, 0xC8, 0x46, 0x61, 0xE0, 0x20,
+  0x30, 0x10, 0x18, 0x08, 0x00, 0x7E, 0x03, 0x03, 0x06, 0x0E, 0x1C, 0x38,
+  0x60, 0xC0, 0xC7, 0x7C, 0x1F, 0x18, 0x18, 0x10, 0x30, 0x30, 0x20, 0x60,
+  0x60, 0x40, 0x40, 0xC0, 0xF8, 0x83, 0x0C, 0x18, 0x60, 0xC3, 0x04, 0x18,
+  0x20, 0xC3, 0x04, 0x3E, 0x0C, 0x10, 0x20, 0xC1, 0x83, 0x04, 0x08, 0x30,
+  0x67, 0xC7, 0x00, 0x23, 0x95, 0xB8, 0x80, 0xFF, 0xCC, 0x80, 0x1C, 0x6D,
+  0x9A, 0x2C, 0x59, 0xB7, 0x3A, 0x20, 0x30, 0x30, 0x20, 0x26, 0x29, 0x31,
+  0x61, 0x63, 0x42, 0xE4, 0x78, 0x39, 0x94, 0x30, 0x82, 0x08, 0x9C, 0x01,
+  0x01, 0x01, 0x01, 0x1F, 0x37, 0x62, 0x42, 0x46, 0xCC, 0xDC, 0x74, 0x1C,
+  0x69, 0x8A, 0x3F, 0xD8, 0x11, 0x3C, 0x0E, 0x34, 0x48, 0x81, 0x1F, 0x98,
+  0x10, 0x20, 0xC1, 0x02, 0x00, 0x1C, 0x68, 0x8B, 0x14, 0x78, 0xB3, 0x3C,
+  0x09, 0x12, 0x43, 0x80, 0x20, 0x30, 0x30, 0x20, 0x26, 0x2F, 0x69, 0x73,
+  0x72, 0x62, 0xC2, 0x44, 0x11, 0x02, 0x22, 0x66, 0x44, 0xC0, 0x01, 0x00,
+  0xC0, 0x00, 0x40, 0x20, 0x10, 0x18, 0x0C, 0x04, 0x02, 0x03, 0x01, 0x80,
+  0x86, 0x41, 0xC0, 0x10, 0x10, 0x30, 0x30, 0x23, 0x26, 0x2C, 0x68, 0x58,
+  0x68, 0x6C, 0xC6, 0x23, 0x32, 0x22, 0x26, 0x44, 0x4C, 0x26, 0x36, 0xF7,
+  0x6B, 0x97, 0x29, 0x53, 0x36, 0x32, 0xC6, 0x24, 0x42, 0x26, 0x2F, 0x69,
+  0x73, 0x72, 0x62, 0xC6, 0x44, 0x39, 0xAC, 0xE3, 0x8A, 0x69, 0x38, 0x37,
+  0x3D, 0x39, 0x31, 0x23, 0x22, 0x6C, 0x78, 0x40, 0x40, 0xC0, 0x80, 0x0C,
+  0x64, 0x83, 0x14, 0x79, 0xB7, 0x3E, 0x08, 0x34, 0x70, 0xC0, 0x9F, 0xB9,
+  0x8C, 0x42, 0x10, 0x0C, 0x64, 0x81, 0x81, 0x81, 0xA3, 0x3C, 0x10, 0x41,
+  0xFC, 0x20, 0x86, 0x10, 0x49, 0xC0, 0x22, 0xC5, 0x9A, 0x3C, 0xD9, 0xB5,
+  0x32, 0x86, 0x38, 0xB6, 0xD1, 0xC6, 0x18, 0x8C, 0x63, 0x39, 0xCA, 0x52,
+  0x95, 0xA9, 0x4E, 0x61, 0x18, 0x46, 0xC8, 0xB1, 0xC3, 0x0F, 0x12, 0x42,
+  0x32, 0x23, 0x62, 0x46, 0x46, 0xCC, 0x5C, 0x78, 0x08, 0x18, 0x90, 0x70,
+  0x7C, 0x08, 0x30, 0xC3, 0x0C, 0x30, 0xBE, 0x1C, 0x64, 0x89, 0x02, 0x06,
+  0x04, 0x78, 0x40, 0x83, 0x04, 0x08, 0x10, 0x1C, 0x00, 0x11, 0x13, 0x32,
+  0x26, 0x64, 0x44, 0xC8, 0x80, 0x1C, 0x44, 0x08, 0x30, 0x41, 0x04, 0x0C,
+  0x0C, 0x10, 0x20, 0xC1, 0x92, 0x1C, 0x00, 0x31, 0x5A, 0x8E };
+
+const GFXglyph PocketHand8ptGlyphs[] PROGMEM = {
+  {     0,   1,   1,   6,    0,    0 },   // 0x20 ' '
+  {     1,   4,  12,   6,    1,  -11 },   // 0x21 '!'
+  {     7,   4,   5,   5,    1,  -13 },   // 0x22 '"'
+  {    10,  10,  11,  11,    1,  -10 },   // 0x23 '#'
+  {    24,   8,  13,   9,    0,  -11 },   // 0x24 '$'
+  {    37,  11,  12,  14,    2,  -11 },   // 0x25 '%'
+  {    54,  10,  10,  11,    0,   -9 },   // 0x26 '&'
+  {    67,   1,   5,   2,    1,  -13 },   // 0x27 '''
+  {    68,   8,  16,   8,    1,  -13 },   // 0x28 '('
+  {    84,   8,  15,   8,   -1,  -13 },   // 0x29 ')'
+  {    99,   4,   4,   6,    2,  -11 },   // 0x2A '*'
+  {   101,   9,   8,  10,    1,   -8 },   // 0x2B '+'
+  {   110,   3,   5,   4,    0,   -1 },   // 0x2C ','
+  {   112,   6,   2,   7,    1,   -5 },   // 0x2D '-'
+  {   114,   2,   2,   4,    1,   -1 },   // 0x2E '.'
+  {   115,   7,  14,   6,    0,  -12 },   // 0x2F '/'
+  {   128,   7,  11,   8,    1,  -10 },   // 0x30 '0'
+  {   138,   3,  11,   5,    1,  -10 },   // 0x31 '1'
+  {   143,   7,  11,   9,    1,  -10 },   // 0x32 '2'
+  {   153,   8,  11,   9,    1,  -10 },   // 0x33 '3'
+  {   164,   7,  11,   9,    1,  -10 },   // 0x34 '4'
+  {   174,   9,  11,   9,    0,  -10 },   // 0x35 '5'
+  {   187,   7,  11,   9,    1,  -10 },   // 0x36 '6'
+  {   197,   6,  11,   7,    2,  -10 },   // 0x37 '7'
+  {   206,   9,  11,  10,    1,  -10 },   // 0x38 '8'
+  {   219,   7,  11,   8,    1,  -10 },   // 0x39 '9'
+  {   229,   3,   8,   4,    1,   -7 },   // 0x3A ':'
+  {   232,   4,  11,   5,    0,   -7 },   // 0x3B ';'
+  {   238,   8,   7,   9,    1,   -8 },   // 0x3C '<'
+  {   245,   9,   4,  10,    1,   -7 },   // 0x3D '='
+  {   250,   7,   7,   9,    1,   -8 },   // 0x3E '>'
+  {   257,   6,  12,   8,    2,  -11 },   // 0x3F '?'
+  {   266,  14,  14,  15,    1,  -10 },   // 0x40 '@'
+  {   291,   8,  11,  10,    1,  -10 },   // 0x41 'A'
+  {   302,   9,  11,  10,    0,  -10 },   // 0x42 'B'
+  {   315,   8,  11,  10,    1,  -10 },   // 0x43 'C'
+  {   326,   9,  11,  10,    1,  -10 },   // 0x44 'D'
+  {   339,   9,  11,   9,    1,  -10 },   // 0x45 'E'
+  {   352,   8,  11,   8,    1,  -10 },   // 0x46 'F'
+  {   363,   8,  13,  10,    1,  -10 },   // 0x47 'G'
+  {   376,   9,  11,  11,    1,  -10 },   // 0x48 'H'
+  {   389,   3,  11,   5,    1,  -10 },   // 0x49 'I'
+  {   394,   8,  11,   7,    0,  -10 },   // 0x4A 'J'
+  {   405,   8,  11,   9,    1,  -10 },   // 0x4B 'K'
+  {   416,   7,  11,   9,    1,  -10 },   // 0x4C 'L'
+  {   426,  12,  11,  13,    1,  -10 },   // 0x4D 'M'
+  {   443,   9,  11,  11,    1,  -10 },   // 0x4E 'N'
+  {   456,   8,  11,  10,    1,  -10 },   // 0x4F 'O'
+  {   467,   8,  11,   9,    1,  -10 },   // 0x50 'P'
+  {   478,   9,  13,  10,    1,  -10 },   // 0x51 'Q'
+  {   493,   8,  11,   9,    1,  -10 },   // 0x52 'R'
+  {   504,   8,  11,   9,    0,  -10 },   // 0x53 'S'
+  {   515,   9,  11,   9,    1,  -10 },   // 0x54 'T'
+  {   528,   8,  11,  10,    1,  -10 },   // 0x55 'U'
+  {   539,   8,  11,   9,    1,  -10 },   // 0x56 'V'
+  {   550,  11,  11,  13,    1,  -10 },   // 0x57 'W'
+  {   566,  10,  11,  10,    0,  -10 },   // 0x58 'X'
+  {   580,   9,  11,   9,    1,  -10 },   // 0x59 'Y'
+  {   593,   8,  11,  10,    1,  -10 },   // 0x5A 'Z'
+  {   604,   8,  13,   7,    1,  -11 },   // 0x5B '['
+  {   617,   6,  13,  10,    2,  -11 },   // 0x5C '\'
+  {   627,   7,  13,   7,    0,  -11 },   // 0x5D ']'
+  {   639,   5,   5,   7,    1,  -13 },   // 0x5E '^'
+  {   643,   8,   1,  10,    1,    0 },   // 0x5F '_'
+  {   644,   3,   3,   3,    0,  -12 },   // 0x60 '`'
+  {   646,   7,   8,   8,    0,   -7 },   // 0x61 'a'
+  {   653,   8,  12,   8,    0,  -11 },   // 0x62 'b'
+  {   665,   6,   8,   7,    1,   -7 },   // 0x63 'c'
+  {   671,   8,  12,   8,    0,  -11 },   // 0x64 'd'
+  {   683,   7,   8,   7,    0,   -7 },   // 0x65 'e'
+  {   690,   7,  12,   6,    0,  -11 },   // 0x66 'f'
+  {   701,   7,  12,   8,    0,   -7 },   // 0x67 'g'
+  {   712,   8,  12,   9,    0,  -11 },   // 0x68 'h'
+  {   724,   4,  11,   4,    0,  -10 },   // 0x69 'i'
+  {   730,   9,  15,   4,   -4,  -10 },   // 0x6A 'j'
+  {   747,   8,  12,   8,    0,  -11 },   // 0x6B 'k'
+  {   759,   4,  12,   4,    0,  -11 },   // 0x6C 'l'
+  {   765,  12,   8,  13,    0,   -7 },   // 0x6D 'm'
+  {   777,   8,   8,   9,    0,   -7 },   // 0x6E 'n'
+  {   785,   6,   8,   7,    1,   -7 },   // 0x6F 'o'
+  {   791,   8,  12,   8,   -1,   -7 },   // 0x70 'p'
+  {   803,   7,  12,   8,    0,   -7 },   // 0x71 'q'
+  {   814,   5,   8,   5,    1,   -7 },   // 0x72 'r'
+  {   819,   7,   8,   7,    0,   -7 },   // 0x73 's'
+  {   826,   6,  10,   6,    0,   -9 },   // 0x74 't'
+  {   834,   7,   8,   8,    0,   -7 },   // 0x75 'u'
+  {   841,   6,   8,   7,    1,   -7 },   // 0x76 'v'
+  {   847,  10,   8,  11,    1,   -7 },   // 0x77 'w'
+  {   857,   7,   8,   7,    0,   -7 },   // 0x78 'x'
+  {   864,   8,  12,   8,    0,   -7 },   // 0x79 'y'
+  {   876,   7,   8,   7,    0,   -7 },   // 0x7A 'z'
+  {   883,   7,  15,   7,    1,  -13 },   // 0x7B '{'
+  {   897,   4,  15,   6,    1,  -12 },   // 0x7C '|'
+  {   905,   7,  15,   9,    1,  -13 },   // 0x7D '}'
+  {   919,   8,   3,  10,    1,   -6 } }; // 0x7E '~'
+
+const GFXfont PocketHand8pt PROGMEM = {
+  (uint8_t  *)PocketHand8ptBitmaps,
+  (GFXglyph *)PocketHand8ptGlyphs,
+  0x20, 0x7E, 25 };
+
+// Approx. 1594 bytes
+
+Adafruit_ST7789 lcd(2, 4, 1); // CS D1/GPIO2, DC D3/GPIO4, RST D0/GPIO1
+WebServer portal(80);
+Preferences prefs;
+String ssid, password, backend, deviceKey;
+bool setupMode=false, screenOn=true, wasConnected=false, playing=false, hasFrame=false;
+unsigned long restartAt=0,lastPoll=0,lastRetry=0,lastTick=0,progressAt=0,pressedAt=0,lastGoodState=0;
+bool wasPressed=false,longHandled=false;
+int appliedVersion=-1,brightness=200;
+String lastTrack="",lastMode="",lastTitle="";
+String lastBackground="";
+uint32_t baseProgress=0,totalDuration=0;
+const uint16_t BG=0x10C2, GREEN=0x6D51, WHITE=0xFFFF, MUTED=0xAD95;
+const int BL=43, BUTTON=5, BOOT_BUTTON=0;
+// Reuse one small sprite rather than buffering the whole LCD.
+GFXcanvas16 cassetteReel(60,60);
+uint16_t cassetteBg=0xB678,cassetteFg=0x29A5;
+String cassetteLines[40],cassetteStatus="";
+int cassetteLineCount=0,cassettePage=-1;
+uint32_t cassetteStarted=0,cassetteAnimatedAt=0;
+float cassetteAngle=0;
+struct CassetteReply { int status; String* body; };
+QueueHandle_t cassetteReplies=nullptr;
+TaskHandle_t cassetteNetwork=nullptr;
+bool cassettePollPending=false;
+const char FORM[] PROGMEM = R"HTML(<!doctype html><html lang="en"><meta name="viewport" content="width=device-width, initial-scale=1"><title>pocket. setup</title><style>body{font:16px system-ui;background:#e8f1ec;color:#243c2d;max-width:440px;margin:40px auto;padding:20px}h1{font-size:42px;letter-spacing:-2px}label{display:block;margin:20px 0 7px}input,button{box-sizing:border-box;width:100%;padding:14px;border:1px solid white;border-radius:12px;font:inherit}button{background:#264d35;color:white;margin-top:24px}p{line-height:1.6;font-size:14px}</style><h1>A small connection.</h1><p>Enter the hotspot your keychain should join, your private device key, and your public website address.</p><form action="/save" method="post"><label>Hotspot name</label><input name="ssid" maxlength="32" required><label>Hotspot password</label><input name="password" type="password" minlength="8" maxlength="63" required><label>Website address (HTTPS)</label><input name="backend" type="url" placeholder="https://your-project.vercel.app" maxlength="200" required><label>Device key</label><input name="key" type="password" minlength="64" maxlength="64" required><button>Save and connect</button></form><p>Your hotspot password stays on the ESP32. After saving, return to your usual network and enable your hotspot.</p></html>)HTML";
+
+String asciiText(String s){
+ String out="";for(size_t i=0;i<s.length();i++){uint8_t c=s[i];if(c<128)out+=(char)c;else if((c&0xC0)!=0x80)out+='?';}return out;
+}
+void line(String value,int x,int y,int size=2,uint16_t color=WHITE,int maxChars=18){
+ lcd.setFont(nullptr);
+ lcd.setTextWrap(false);lcd.setTextSize(size);lcd.setTextColor(color,BG);lcd.setCursor(x,y);
+ value=asciiText(value);if(value.length()>(size_t)maxChars)value=value.substring(0,maxChars-1)+".";lcd.print(value);
+}
+uint16_t cassetteColor(String hex){
+ if(hex.length()!=7||hex[0]!='#')hex="#b8cfc0";
+ for(int i=1;i<7;i++)if(!isxdigit((unsigned char)hex[i])){hex="#b8cfc0";break;}
+ unsigned long rgb=strtoul(hex.c_str()+1,nullptr,16);
+ int r=(rgb>>16)&255,g=(rgb>>8)&255,b=rgb&255;
+ cassetteFg=(r*299+g*587+b*114>145000)?0x29A5:0xF79C;
+ return ((r&248)<<8)|((g&252)<<3)|(b>>3);
+}
+void cassetteSmall(String value,int x,int y,uint16_t color){
+ lcd.setFont(nullptr);lcd.setTextSize(1);lcd.setTextWrap(false);
+ lcd.setTextColor(color);lcd.setCursor(x,y);lcd.print(value);
+}
+String timeLabel(uint32_t ms);
+uint32_t currentProgress(){
+ uint32_t elapsed=playing?min(millis()-progressAt,45000UL):0;
+ return min(totalDuration,baseProgress+elapsed);
+}
+void prepareCassetteLabel(String caption){
+ caption=asciiText(caption);caption.replace('\n',' ');caption.replace('\r',' ');caption.replace('\t',' ');
+ while(caption.indexOf("  ")>=0)caption.replace("  "," ");caption.trim();
+ if(caption.length()>384)caption=caption.substring(0,384);
+ for(size_t i=0;i<caption.length();i++)if(caption[i]<' '||caption[i]>'~')caption.setCharAt(i,'?');
+ cassetteLineCount=0;int start=0;
+ while(start<(int)caption.length()&&cassetteLineCount<40){
+  int end=start,width=0,space=-1;
+  while(end<(int)caption.length()){
+   int advance=pgm_read_byte(&PocketHand8ptGlyphs[caption[end]-32].xAdvance);
+   if(width+advance>176&&end>start)break;
+   width+=advance;if(caption[end]==' ')space=end;end++;
+  }
+  if(end<(int)caption.length()&&space>start)end=space;
+  cassetteLines[cassetteLineCount++]=caption.substring(start,end);
+  start=end;while(start<(int)caption.length()&&caption[start]==' ')start++;
+ }
+ if(!cassetteLineCount)cassetteLines[cassetteLineCount++]="Open Spotify and play a song";
+ cassetteStarted=millis();cassettePage=-1;
+}
+void cassettePaper(){
+ int pages=(cassetteLineCount+2)/3,page=((millis()-cassetteStarted)/4000)%max(1,pages);
+ if(page==cassettePage)return;cassettePage=page;
+ lcd.fillRoundRect(23,161,194,77,2,0xF77B);
+ for(int y=184;y<=226;y+=21)lcd.drawFastHLine(31,y,178,0xC636);
+ lcd.setFont(&PocketHand8pt);lcd.setTextSize(1);lcd.setTextColor(0x29A5);lcd.setTextWrap(false);
+ for(int i=0;i<3&&page*3+i<cassetteLineCount;i++){
+  lcd.setCursor(33,182+i*21);lcd.print(cassetteLines[page*3+i]);
+ }
+ lcd.setFont(nullptr);
+ if(pages>1)cassetteSmall(String(page+1)+"/"+String(pages),193,229,0x6BAC);
+}
+void cassetteWheel(int x,int radius){
+ if(!cassetteReel.getBuffer())return;
+ cassetteReel.fillScreen(0x1903);
+ cassetteReel.fillCircle(30,30,radius,0x6A88);cassetteReel.drawCircle(30,30,radius,0x3145);
+ cassetteReel.fillCircle(30,30,18,0xADB5);cassetteReel.fillCircle(30,30,16,0xEF3B);
+ for(int i=0;i<6;i++){
+  float a=cassetteAngle+i*PI/3;
+  int x1=30+cosf(a)*6,y1=30+sinf(a)*6,x2=30+cosf(a)*15,y2=30+sinf(a)*15;
+  cassetteReel.drawLine(x1,y1,x2,y2,0x3227);
+  cassetteReel.drawLine(x1+1,y1,x2+1,y2,0x3227);
+ }
+ cassetteReel.fillCircle(30,30,6,0x3227);cassetteReel.fillCircle(30,30,2,0xE73B);
+ lcd.drawRGBBitmap(x-30,86,cassetteReel.getBuffer(),60,60);
+}
+void cassetteTick(bool force=false){
+ if(!screenOn||lastMode!="cassette"||!hasFrame)return;
+ uint32_t now=millis();if(!force&&now-cassetteAnimatedAt<125)return;
+ uint32_t dt=cassetteAnimatedAt?now-cassetteAnimatedAt:125;if(dt>250)dt=250;
+ cassetteAnimatedAt=now;
+ bool fresh=now-lastGoodState<45000;
+ if(playing&&fresh)cassetteAngle=fmodf(cassetteAngle+dt*(2*PI/2400),2*PI);
+ if(force||(playing&&fresh)){
+  float ratio=totalDuration?(float)currentProgress()/totalDuration:0;
+  cassetteWheel(65,27-(int)(ratio*5));cassetteWheel(175,22+(int)(ratio*5));
+ }
+ cassettePaper();
+ String status=!fresh?"OFFLINE":!lastTrack.length()?"READY WHEN YOU ARE":playing?"PLAYING":"PAUSED";
+ if(force||status!=cassetteStatus){
+  cassetteStatus=status;lcd.fillRect(12,298,182,15,cassetteBg);cassetteSmall(status,13,300,cassetteFg);
+ }
+}
+void cassetteProgress(){
+ lcd.fillRect(12,275,216,21,cassetteBg);
+ lcd.drawFastHLine(14,279,212,0x8410);
+ if(totalDuration)lcd.drawFastHLine(14,279,(uint64_t)currentProgress()*212/totalDuration,cassetteFg);
+ cassetteSmall(timeLabel(currentProgress()),14,286,cassetteFg);
+ cassetteSmall(timeLabel(totalDuration),197,286,cassetteFg);
+}
+void renderCassette(JsonDocument& doc){
+ cassetteBg=cassetteColor(doc["playback"]["background_color"]|"#b8cfc0");
+ lcd.fillScreen(cassetteBg);cassetteSmall("Spotify / Cassette",13,16,cassetteFg);
+ lcd.fillRoundRect(10,43,220,218,9,0x2145);lcd.drawRoundRect(10,43,220,218,9,0x10C2);
+ lcd.fillRoundRect(17,50,206,204,5,0x31E6);lcd.drawRoundRect(17,50,206,204,5,0x6B8C);
+ lcd.fillRect(22,59,196,19,0xE594);lcd.fillRect(22,73,196,5,0xD5CA);
+ cassetteSmall("POCKET MIX",30,63,0x29A5);cassetteSmall("STEREO",177,63,0x29A5);
+ lcd.fillRoundRect(23,85,194,64,11,0x1903);lcd.drawRoundRect(23,85,194,64,11,0x8CD1);
+ lcd.fillRect(97,93,46,46,0x7C0E);lcd.fillRect(102,93,17,46,0xA532);lcd.fillRect(119,93,10,46,0xBDD5);
+ lcd.fillTriangle(79,244,161,244,71,261,0x4AC9);lcd.fillTriangle(161,244,169,261,71,261,0x4AC9);
+ lcd.drawLine(79,244,161,244,0x7C2F);lcd.drawLine(79,244,71,261,0x7C2F);lcd.drawLine(161,244,169,261,0x7C2F);
+ lcd.fillCircle(82,253,3,0x1103);lcd.fillCircle(158,253,3,0x1103);
+ for(int x=18;x<=222;x+=204)for(int y=51;y<=253;y+=202){
+  lcd.fillCircle(x,y,3,0xA574);lcd.drawFastHLine(x-1,y,3,0x3227);lcd.drawFastVLine(x,y-1,3,0x3227);
+ }
+ String title=doc["playback"]["title"].as<String>(),artist=doc["playback"]["artist"].as<String>();
+ prepareCassetteLabel(title.length()?title+(artist.length()?" by "+artist:""):"Open Spotify and play a song");
+ cassetteStatus="";cassetteSmall("SIDE A",198,300,cassetteFg);
+}
+void notice(String title,String detail){
+ if(!screenOn)return;lcd.fillScreen(BG);line("pocket.",16,18,3,GREEN);line(title,16,100,2,WHITE,17);
+ lcd.setTextWrap(true);lcd.setTextSize(1);lcd.setTextColor(MUTED);lcd.setCursor(16,138);lcd.print(detail);
+}
+bool jpegOutput(int16_t x,int16_t y,uint16_t w,uint16_t h,uint16_t* bitmap){
+ if(y>=lcd.height())return false;lcd.drawRGBBitmap(x,y,bitmap,w,h);return true;
+}
+String timeLabel(uint32_t ms){
+ char text[16];unsigned long s=ms/1000;snprintf(text,sizeof(text),"%lu:%02lu",s/60,s%60);return String(text);
+}
+void progress(){
+ if(!screenOn||!hasFrame)return;
+ if(lastMode=="cassette"){cassetteProgress();return;}
+ if(lastMode!="now_playing")return;
+ uint32_t elapsed=playing ? min(millis()-progressAt,45000UL) : 0;
+ uint32_t value=min(totalDuration,baseProgress+elapsed);
+ lcd.fillRect(14,281,212,4,0x4A69);
+ if(totalDuration)lcd.fillRect(14,281,(uint64_t)value*212/totalDuration,4,WHITE);
+ lcd.fillRect(12,293,216,13,BG);line(timeLabel(value),14,294,1,MUTED,10);
+ line(timeLabel(totalDuration),190,294,1,MUTED,8);
+}
+void headers(HTTPClient& http){http.addHeader("Authorization","Bearer "+deviceKey);}
+bool beginRequest(HTTPClient& http,WiFiClientSecure& client,String route){
+ client.setCACert(ROOT_CA);client.setTimeout(5);http.setTimeout(6000);http.setConnectTimeout(5000);
+ return http.begin(client,backend+route);
+}
+void artwork(String route){
+ if(!route.length())return;
+ WiFiClientSecure client;HTTPClient http;
+ if(!beginRequest(http,client,route))return;headers(http);
+ if(http.GET()==200){
+  String bytes=http.getString();
+  if(bytes.length()>0 && bytes.length()<100000)TJpgDec.drawJpg(28,34,(const uint8_t*)bytes.c_str(),bytes.length());
+ }
+ http.end();
+}
+void acknowledge(int version){
+ WiFiClientSecure client;HTTPClient http;
+ if(!beginRequest(http,client,"/api/device/ack"))return;headers(http);http.addHeader("Content-Type","application/json");
+ String payload=String("{\"version\":")+version+",\"firmware\":\"pocket-1.1-cassette\"}";
+ int code=http.POST(payload);http.end();if(code==200)appliedVersion=version;
+}
+void renderFrame(JsonDocument& doc){
+ if(lastMode=="cassette"){
+  renderCassette(doc);hasFrame=true;cassetteTick(true);progress();return;
+ }
+ lcd.fillScreen(BG);
+ line(lastMode=="now_playing"?"Spotify / Now playing":lastMode=="playlist"?"Spotify / Playlist":"Spotify / Jam",12,12,1,WHITE,35);
+ if(lastMode=="now_playing"){
+  JsonVariant p=doc["playback"];
+  if(p.isNull()){
+   line(doc["message"].as<String>().length()?"Updates paused":doc["connected"].as<bool>()?"Nothing playing":"Connect Spotify",14,125,2,WHITE,18);
+   line("Open Spotify and play a song.",14,160,1,MUTED,35);
+  }else{
+   lcd.fillRect(28,34,184,184,0x2945);line("pocket.",70,112,2,GREEN);
+   artwork(doc["artwork_path"].as<String>());
+   line(p["title"].as<String>(),14,232,2,WHITE,17);
+   line(p["artist"].as<String>(),14,258,1,MUTED,34);
+  }
+ }else{
+  int n=doc["qr"]["size"]|0;
+  if(n>0&&n<=100){
+   int scale=216/(n+8),side=(n+8)*scale;
+   int x=(240-side)/2,y=34+(216-side)/2;lcd.fillRect(x,y,side,side,WHITE);
+   for(int row=0;row<n;row++){
+    String packed=doc["qr"]["rows"][row].as<String>();
+    for(int col=0;col<n;col++){
+     char c=packed[col/4];int nibble=(c>='a')?c-'a'+10:c-'0';
+     if(nibble & (1<<(3-col%4)))lcd.fillRect(x+(col+4)*scale,y+(row+4)*scale,scale,scale,0);
+    }
+   }
+   String title=doc["title"].as<String>();line(title,12,265,2,WHITE,18);
+   if(title.length()>18)line(title.substring(18),12,284,1,MUTED,34);
+   line("Scan to open in Spotify",44,306,1,MUTED,30);
+  }else{line("Add an invitation",14,130,2,WHITE,18);line("Choose a link on your website.",14,166,1,MUTED,35);}
+ }
+ hasFrame=true;progress();
+}
+void applyState(int status,const String& body){
+ if(status!=200){
+  if(status==401){notice("Device key expired","Hold the screen or BOOT button for 4 seconds to enter a new key.");hasFrame=false;}
+  if(status!=401 && !hasFrame)notice("Website unavailable","Check the public HTTPS address and internet access. Hold button for setup.");
+  return;
+ }
+ if(body.length()>24000)return;
+ JsonDocument doc;if(deserializeJson(doc,body))return;
+ int version=doc["version"]|0;
+ String mode=doc["mode"].as<String>(),track=doc["playback"]["track_id"].as<String>();
+ if(mode!="now_playing"&&mode!="cassette"&&mode!="playlist"&&mode!="jam")return;
+ String background=doc["playback"]["background_color"].as<String>();
+ bool redraw=!hasFrame||version!=appliedVersion||track!=lastTrack||mode!=lastMode||String(doc["title"].as<String>())!=lastTitle||background!=lastBackground;
+ brightness=constrain(doc["brightness"]|200,0,255);if(screenOn)analogWrite(BL,brightness);
+ playing=doc["playback"]["is_playing"]|false;baseProgress=doc["playback"]["progress_ms"]|0;
+ totalDuration=doc["playback"]["duration_ms"]|0;progressAt=millis();lastGoodState=millis();
+ if(playing){
+  struct timeval tv;gettimeofday(&tv,nullptr);
+  int64_t nowMs=(int64_t)tv.tv_sec*1000+tv.tv_usec/1000;
+  int64_t fetched=doc["playback"]["fetched_at"]|nowMs;
+  baseProgress+=constrain((int)(nowMs-fetched),0,30000);
+ }
+ lastTrack=track;lastMode=mode;lastTitle=doc["title"].as<String>();lastBackground=background;
+ if(screenOn && redraw)renderFrame(doc);
+ if(screenOn && hasFrame && version!=appliedVersion)acknowledge(version);
+}
+void fetchState(){
+ WiFiClientSecure client;HTTPClient http;
+ if(!beginRequest(http,client,"/api/device/state"))return;headers(http);
+ int status=http.GET();String body=status==200?http.getString():"";http.end();
+ applyState(status,body);
+}
+// Only the cassette uses a network worker, keeping reel drawing independent of HTTPS latency.
+// The worker never touches the display or playback globals; the loop owns all rendering.
+void cassetteNetworkWorker(void*){
+ for(;;){
+  ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
+  CassetteReply reply={-1,nullptr};
+  {
+   WiFiClientSecure client;HTTPClient http;
+   if(beginRequest(http,client,"/api/device/state")){
+    headers(http);reply.status=http.GET();
+    if(reply.status==200){
+     String body=http.getString();
+     if(body.length()<=24000)reply.body=new String(body);else reply.status=502;
+    }
+    http.end();
+   }
+  }
+  if(xQueueSend(cassetteReplies,&reply,portMAX_DELAY)!=pdTRUE)delete reply.body;
+ }
+}
+bool pollCassette(){
+ if(cassettePollPending)return true;
+ if(!cassetteReplies){
+  cassetteReplies=xQueueCreate(1,sizeof(CassetteReply));if(!cassetteReplies)return false;
+  if(xTaskCreate(cassetteNetworkWorker,"cassette-http",8192,nullptr,1,&cassetteNetwork)!=pdPASS){
+   vQueueDelete(cassetteReplies);cassetteReplies=nullptr;cassetteNetwork=nullptr;return false;
+  }
+ }
+ cassettePollPending=true;xTaskNotifyGive(cassetteNetwork);return true;
+}
+void receiveCassetteState(){
+ if(!cassetteReplies)return;CassetteReply reply;
+ if(xQueueReceive(cassetteReplies,&reply,0)!=pdTRUE)return;
+ cassettePollPending=false;
+ if(!setupMode)applyState(reply.status,reply.body?*reply.body:String(""));
+ delete reply.body;
+}
+void startPortal(){
+ setupMode=true;screenOn=true;lcd.enableDisplay(true);analogWrite(BL,200);
+ WiFi.disconnect();WiFi.mode(WIFI_AP);
+ char suffix[7];snprintf(suffix,sizeof(suffix),"%06X",(uint32_t)(ESP.getEfuseMac()&0xFFFFFF));
+ String apName="Keychain-Setup-"+String(suffix);
+ uint8_t randomPass[8];esp_fill_random(randomPass,sizeof(randomPass));
+ char secret[17];for(int i=0;i<8;i++)snprintf(secret+i*2,3,"%02x",randomPass[i]);
+ WiFi.softAP(apName.c_str(),secret);
+ portal.on("/",HTTP_GET,[]{portal.send(200,"text/html",FORM);});
+ portal.on("/save",HTTP_POST,[]{
+  String nextSsid=portal.arg("ssid"),nextPass=portal.arg("password"),nextUrl=portal.arg("backend"),nextKey=portal.arg("key");
+  while(nextUrl.endsWith("/"))nextUrl.remove(nextUrl.length()-1);
+  bool validKey=nextKey.length()==64;for(size_t i=0;i<nextKey.length();i++)if(!isxdigit((unsigned char)nextKey[i]))validKey=false;
+  nextKey.toLowerCase();
+  if(!nextSsid.length()||nextSsid.length()>32||nextPass.length()<8||nextPass.length()>63||!nextUrl.startsWith("https://")||nextUrl.length()>200||nextUrl.indexOf('@')>=0||nextUrl.indexOf('?')>=0||nextUrl.indexOf('#')>=0||!validKey){
+   portal.send(400,"text/plain","Check the hotspot, password, HTTPS website address, and 64-character device key.");return;
+  }
+  prefs.begin("pocket",false);
+  bool ok=prefs.putString("ssid",nextSsid)>0 && prefs.putString("password",nextPass)>0 && prefs.putString("backend",nextUrl)>0 && prefs.putString("key",nextKey)>0;
+  prefs.end();
+  if(!ok){portal.send(500,"text/plain","Settings could not be saved. Please retry.");return;}
+  portal.send(200,"text/html","<meta name='viewport' content='width=device-width,initial-scale=1'><h1>Saved.</h1><p>Return to your usual network and enable your hotspot. Your keychain is restarting.</p>");
+  restartAt=millis()+1500;
+ });
+ portal.begin();
+ lcd.fillScreen(BG);line("pocket. setup",12,15,2,GREEN);
+ line("Join this Wi-Fi:",12,63,1,MUTED,30);line(apName,12,85,1,WHITE,36);
+ line("Password:",12,120,1,MUTED);line(secret,12,142,2,WHITE,18);
+ line("Then open:",12,184,1,MUTED);line("192.168.4.1",12,207,2,WHITE);
+ line("Your password stays here.",12,266,1,MUTED,35);
+}
+void buttons(){
+ bool down=digitalRead(BUTTON)==LOW||digitalRead(BOOT_BUTTON)==LOW;
+ if(down&&!wasPressed){pressedAt=millis();longHandled=false;}
+ if(down&&!longHandled&&millis()-pressedAt>=4000){longHandled=true;if(!setupMode)startPortal();}
+ if(!down&&wasPressed&&!longHandled&&millis()-pressedAt>=50&&!setupMode){
+  screenOn=!screenOn;lcd.enableDisplay(screenOn);analogWrite(BL,screenOn?brightness:0);
+  if(screenOn){hasFrame=false;lastPoll=0;}
+ }
+ wasPressed=down;
+}
+void setup(){
+ pinMode(21,OUTPUT);digitalWrite(21,LOW);pinMode(BL,OUTPUT);analogWrite(BL,200);
+ pinMode(BUTTON,INPUT_PULLUP);pinMode(BOOT_BUTTON,INPUT_PULLUP);
+ SPI.begin(7,-1,9,2);lcd.init(240,320);lcd.setSPISpeed(4000000);lcd.setRotation(0);
+ TJpgDec.setJpgScale(1);TJpgDec.setSwapBytes(false);TJpgDec.setCallback(jpegOutput);
+ prefs.begin("pocket",true);ssid=prefs.getString("ssid","");password=prefs.getString("password","");backend=prefs.getString("backend","");deviceKey=prefs.getString("key","");prefs.end();
+ if(!ssid.length()||!backend.length()||!deviceKey.length()){startPortal();return;}
+ notice("Connecting…","Your keychain is joining its saved Wi-Fi. Hold the screen or BOOT button for 4 seconds to reopen setup.");
+ WiFi.mode(WIFI_STA);WiFi.setAutoReconnect(true);WiFi.begin(ssid.c_str(),password.c_str());
+}
+void loop(){
+ buttons();
+ receiveCassetteState();
+ if(setupMode){portal.handleClient();if(restartAt && (int32_t)(millis()-restartAt)>=0)ESP.restart();delay(2);return;}
+ bool connected=WiFi.status()==WL_CONNECTED;
+ if(connected&&!wasConnected){if(!hasFrame)notice("Wi-Fi connected","Synchronizing the clock, then connecting to your website. Hold button for setup.");configTime(0,0,"pool.ntp.org","time.cloudflare.com");lastPoll=0;}
+ if(!connected){
+  if(wasConnected){notice("Wi-Fi disconnected","Reconnecting to your saved hotspot. Hold button for setup.");hasFrame=false;}
+  if(millis()-lastRetry>15000){lastRetry=millis();WiFi.reconnect();}
+ }
+ wasConnected=connected;
+ if(connected&&time(nullptr)>1700000000&&(lastPoll==0||millis()-lastPoll>=5000)){
+  lastPoll=millis();
+  if(lastMode!="cassette"||!hasFrame||!pollCassette())fetchState();
+ }
+ cassetteTick();
+ if(millis()-lastTick>=1000){lastTick=millis();progress();}
+ delay(5);
+}
+

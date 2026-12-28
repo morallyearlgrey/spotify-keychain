@@ -413,7 +413,7 @@ int cassetteLineCount=0,cassettePage=-1;
 uint32_t cassetteStarted=0,cassetteAnimatedAt=0;
 float cassetteAngle=0;
 // Network tasks pass owned buffers through queues; only loop() touches the LCD.
-enum NetworkCommandType : uint8_t { POLL_STATE=1, ACK_FRAME=2 };
+enum NetworkCommandType : uint8_t { POLL_STATE=1, ACK_FRAME=2, CHECK_TIME_DNS=3 };
 struct NetworkCommand { uint8_t type; int version; bool forceAssets; bool renderAssets; };
 struct NetworkReply {
  uint8_t type; int status; int version; String* body; String* cover; String* code;
@@ -933,31 +933,149 @@ void sendStateReply(int status,const String& body,bool finished,bool included,bo
   finished,included,coverExpected,codeExpected,retry};
  if(xQueueSend(networkReplies,&reply,portMAX_DELAY)!=pdTRUE)releaseReply(reply);
 }
+#if ARDUINO_USB_CDC_ON_BOOT
+// Recovery for networks that block NTP. Serial is USB CDC in this build.
+// Accept one complete TIME line while the boot clock is still invalid.
+void readUsbClock() {
+  constexpr char prefix[] = "TIME ";
+  constexpr size_t prefixLength = sizeof(prefix) - 1;
+  constexpr size_t lineLength = prefixLength + 10;
+  constexpr uint64_t year2100 = 4102444800ULL;
+  static size_t position = 0;
+  static uint64_t seconds = 0;
+  static bool reject = false;
+
+  for (int count = 0; count < 32 && Serial.available() > 0; count++) {
+    const int byte = Serial.read();
+    if (byte < 0) return;
+    if (byte == '\n') {
+      if (!reject && position == lineLength && seconds > EARLIEST_CLOCK &&
+          seconds < year2100 && time(nullptr) <= EARLIEST_CLOCK) {
+        const timeval stamp = {static_cast<time_t>(seconds), 0};
+        if (settimeofday(&stamp, nullptr) == 0) {
+          Serial.println("[sync] USB time accepted.");
+          return;
+        }
+      }
+      position = 0;
+      seconds = 0;
+      reject = false;
+      continue;
+    }
+    if (reject) continue;
+    if (position < prefixLength) {
+      reject = byte != prefix[position];
+    } else if (position < lineLength && byte >= '0' && byte <= '9') {
+      seconds = seconds * 10 + (byte - '0');
+    } else {
+      reject = true;
+    }
+    position++;
+  }
+}
+#endif
+
+String savedBackendHost() {
+  String host;
+  if (backend.startsWith("https://")) {
+    const int path = backend.indexOf('/', 8);
+    host = path < 0 ? backend.substring(8) : backend.substring(8, path);
+    if (host.startsWith("[")) {
+      const int bracket = host.indexOf(']');
+      host = bracket > 1 ? host.substring(1, bracket) : "";
+    } else {
+      const int port = host.indexOf(':');
+      if (port >= 0) host = host.substring(0, port);
+    }
+  }
+  return host;
+}
+
+bool resolvesOnWiFi(const String& host) {
+  IPAddress address;
+  return host.length() && WiFi.hostByName(host.c_str(), address) == 1;
+}
+
+void addDnsFallbackIfMissing() {
+  if (WiFi.status() != WL_CONNECTED || WiFi.getMode() != WIFI_STA) return;
+  const IPAddress unset(0, 0, 0, 0);
+  if (WiFi.STA.dnsIP(ESP_NETIF_DNS_FALLBACK) != unset) return;
+  // Appends a runtime resolver only after an existing DNS lookup fails.
+  // Leave both DHCP DNS servers and the saved network settings intact.
+  if (WiFi.STA.dnsIP(ESP_NETIF_DNS_FALLBACK, IPAddress(1, 1, 1, 1))) {
+    Serial.println("[sync] Added backup DNS resolver after a lookup failed.");
+  }
+}
+
+void logStateTransportFailure(int status, int tlsError) {
+  const String host = savedBackendHost();
+  const bool dnsOk = resolvesOnWiFi(host);
+  if (host.length() && !dnsOk) addDnsFallbackIfMissing();
+  Serial.printf("[sync] transport status=%d epoch=%lld production=%d dns=%d tls=%d rssi=%ld heap=%u\n",
+    status, static_cast<long long>(time(nullptr)),
+    backend == "https://spotify-keychain.vercel.app", dnsOk, tlsError,
+    static_cast<long>(WiFi.RSSI()), ESP.getFreeHeap());
+}
+
 void networkWorker(void*){
  String coverKey="",codeKey="",coverBytes="",codeBytes="",lastFrameKey="";
  unsigned long coverRetryAt=0,codeRetryAt=0;
+ unsigned long lastTransportLog=0;
+#if ARDUINO_USB_CDC_ON_BOOT
+ bool usbClockOpen = time(nullptr) <= EARLIEST_CLOCK;
+#endif
  for(;;){
-  NetworkCommand command;if(xQueueReceive(networkCommands,&command,portMAX_DELAY)!=pdTRUE)continue;
+  TickType_t wait = portMAX_DELAY;
+#if ARDUINO_USB_CDC_ON_BOOT
+  if (usbClockOpen) {
+    usbClockOpen = time(nullptr) <= EARLIEST_CLOCK;
+    if (usbClockOpen) {
+      readUsbClock();
+      usbClockOpen = time(nullptr) <= EARLIEST_CLOCK;
+      if (usbClockOpen) wait = pdMS_TO_TICKS(50);
+    }
+  }
+#endif
+  NetworkCommand command;if(xQueueReceive(networkCommands,&command,wait)!=pdTRUE)continue;
+  if (command.type == CHECK_TIME_DNS) {
+    if (time(nullptr) <= EARLIEST_CLOCK && !resolvesOnWiFi(CLOCK_SERVERS[0])) {
+      addDnsFallbackIfMissing();
+    }
+    continue;
+  }
   if(command.type==ACK_FRAME){
    int status=-1;WiFiClientSecure client;HTTPClient http;
    if(beginRequest(http,client,"/api/device/ack")){
     headers(http);http.addHeader("Content-Type","application/json");
-    status=http.POST(String("{\"version\":")+command.version+",\"firmware\":\"charmix-1.3.1-network\"}");http.end();
+    status=http.POST(String("{\"version\":")+command.version+",\"firmware\":\"charmix-1.3.3-dns-retry\"}");http.end();
    }
    NetworkReply reply={ACK_FRAME,status,command.version,nullptr,nullptr,nullptr,true,false,false,false,0};
    xQueueSend(networkReplies,&reply,portMAX_DELAY);continue;
   }
-  int status=-1;String body="";unsigned long retry=0;
+  int status=-1,tlsError=0;String body="";unsigned long retry=0;
   {
    WiFiClientSecure client;HTTPClient http;
    if(beginRequest(http,client,"/api/device/state")){
     const char* watched[]={"Retry-After"};http.collectHeaders(watched,1);headers(http);status=http.GET();
+    if (status < 0) {
+      char unused[128];
+      tlsError = client.lastError(unused, sizeof(unused));
+    }
     if(status==200&&!readResponse(http,body,24000))status=502;
     if(status==429){long seconds=http.header("Retry-After").toInt();retry=constrain(seconds>0?seconds*1000UL:15000UL,2500UL,120000UL);}
     http.end();
    }
   }
-  if(status!=200){sendStateReply(status,body,true,false,false,false,"","",retry);continue;}
+  if (status != 200) {
+    sendStateReply(status, body, true, false, false, false, "", "", retry);
+    const unsigned long now = millis();
+    // DNS can take several seconds, so run this only occasionally after notifying the LCD.
+    if (status < 0 && (!lastTransportLog || now - lastTransportLog >= 30000UL)) {
+      lastTransportLog = now;
+      logStateTransportFailure(status, tlsError);
+    }
+    continue;
+  }
   JsonDocument doc;if(deserializeJson(doc,body)){sendStateReply(502,"",true,false,false,false,"","");continue;}
   String mode=String(doc["mode"]|"");int version=doc["version"]|0;
   if (mode != "now_playing" && mode != "cassette" && mode != "playlist" && mode != "jam") {
@@ -1076,6 +1194,8 @@ void startClockSync(uint32_t now) {
   clockServer = (clockServer + 1) % 3;
   lastClockAttempt = now;
   Serial.println("[sync] Requesting network time.");
+  // Start the worker before HTTPS so a clock or DNS check can run independently.
+  ensureNetwork();
 }
 
 void updateConnection(uint32_t now) {
@@ -1117,8 +1237,14 @@ void updateConnection(uint32_t now) {
       if (!hasFrame) notice("Syncing clock", "Wi-Fi is connected. Waiting for network time before opening Charmix.");
     }
     if (now - lastClockAttempt >= clockRetryDelay) {
-      if (clockRetryDelay == CLOCK_RETRY_INITIAL_MS && !hasFrame) {
-        notice("Clock sync delayed", "Wi-Fi is connected. Check hotspot internet access or try another Wi-Fi network. Retrying automatically.");
+      if (clockRetryDelay == CLOCK_RETRY_INITIAL_MS) {
+        if (!hasFrame) {
+          notice("Clock sync delayed", "Wi-Fi is connected. Check hotspot internet access or try another Wi-Fi network. Retrying automatically.");
+        }
+        if (networkCommands) {
+          const NetworkCommand check = {CHECK_TIME_DNS, -1, false, false};
+          xQueueSend(networkCommands, &check, 0);
+        }
       }
       clockRetryDelay = min(CLOCK_RETRY_MAX_MS, clockRetryDelay * 2);
       startClockSync(now);

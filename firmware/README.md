@@ -40,6 +40,9 @@ Onboard BOOT button can also reopen setup by holding it AFTER the sketch has sta
 - **Connecting site** means Wi-Fi and time are ready. The keychain is requesting your display from Charmix.
 - **Can't reach site** or **Site unavailable** indicates the website request failed. Check the hotspot and the saved public HTTPS address. **Device key expired** means Charmix received the request but the key must be updated.
 - Arduino Serial Monitor at 115200 baud shows connection stages and numeric request errors without credentials.
+- A failed DNS lookup can add Cloudflare's public resolver as a runtime fallback. The keychain keeps the hotspot's main and backup DNS settings. HTTPS still uses the saved site hostname and validates its certificate.
+
+If the hotspot blocks network time, a USB CDC build accepts a one-time clock seed from an accurate computer. Connect by USB, choose **Newline** in Arduino Serial Monitor at 115200 baud, and send `TIME ` followed by the computer's current 10-digit Unix timestamp in seconds. On macOS or Linux, `date +%s` prints it. The command is available only during initial clock sync and the timestamp is not saved across power loss. Automatic NTP and HTTPS certificate validation still run.
 
 ## TLS and rendering
 

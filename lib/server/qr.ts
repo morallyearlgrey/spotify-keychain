@@ -1,8 +1,8 @@
 import QRCode from "qrcode";
-export function deviceQr(value: string) {
+export function deviceQr(value: string, maxModulesWithMargin = 108) {
   const qr = QRCode.create(value, { errorCorrectionLevel: "M" });
   const size = qr.modules.size;
-  if (size + 8 > 108)
+  if (size + 8 > maxModulesWithMargin)
     throw new Error(
       "This invitation is too long for the LCD. Use Spotify's shorter share link.",
     );

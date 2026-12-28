@@ -23,7 +23,7 @@ try {
       [user],
     );
     await tx.unsafe(
-      "insert into public.display_settings(user_id,mode,playlist_url,playlist_title) values($1,'playlist','https://spotify.link/protocol-test','Protocol playlist')",
+      "insert into public.display_settings(user_id,mode,playlist_url,playlist_title) values($1,'playlist','https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M','Protocol playlist')",
       [user],
     );
     await tx.unsafe(
@@ -40,7 +40,8 @@ try {
   assert.equal(r.status, 200);
   let state = await r.json();
   assert.equal(state.mode, "playlist");
-  assert.equal(state.title, "add songs to Protocol playlist!");
+  assert.equal(state.title, "open Protocol playlist on Spotify");
+  assert.equal(state.playlist_code_mode, "share");
   assert.equal(state.primary_color, "#101714");
   assert.equal(state.secondary_color, "#1ed760");
   assert.ok(state.playlist_artwork_path.startsWith("/api/device/playlist-artwork?v="));
@@ -64,13 +65,25 @@ try {
   assert.equal(rows[0].applied_version, state.version);
   assert.ok(rows[0].last_seen);
   await sql.unsafe(
+    "update public.display_settings set playlist_code_mode='collaborate',playlist_invite_url=$2 where user_id=$1",
+    [user, "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?pt=fixture"],
+  );
+  r = await fetch(base + "/api/device/state", { headers });
+  assert.equal(r.status, 200);
+  state = await r.json();
+  assert.equal(state.playlist_code_mode, "collaborate");
+  assert.equal(state.title, "add songs to Protocol playlist!");
+  assert.equal(state.spotify_code_path, null);
+  assert.ok(state.qr.size > 0 && state.qr.size + 8 <= 87);
+  assert.equal(state.qr.rows.length, state.qr.size);
+  await sql.unsafe(
     "update public.display_settings set mode='jam',jam_url='https://spotify.link/protocol-jam' where user_id=$1",
     [user],
   );
   r = await fetch(base + "/api/device/state", { headers });
   state = await r.json();
   assert.equal(state.mode, "jam");
-  assert.equal(state.version, 2);
+  assert.equal(state.version, 3);
   assert.equal(state.title, "join Protocol test's jam!");
   r = await fetch(base + "/api/device/ack", {
     method: "POST",
@@ -81,14 +94,14 @@ try {
   r = await fetch(base + "/api/device/ack", {
     method: "POST",
     headers,
-    body: JSON.stringify({ version: 2 }),
+    body: JSON.stringify({ version: 3 }),
   });
   assert.equal(r.status, 200);
   rows = await sql.unsafe(
     "select applied_version from public.keychain_state where user_id=$1",
     [user],
   );
-  assert.equal(rows[0].applied_version, 2);
+  assert.equal(rows[0].applied_version, 3);
   console.log(
     "PASS: real authenticated device state, QR payload, settings changes, last-seen and version acknowledgements. No Spotify or hardware calls.",
   );

@@ -9,6 +9,77 @@ import {
 
 export { playlistIdFromUrl, spotifyArtworkUrl } from "../playlist-assets";
 
+export const DISPLAY_SETTINGS_FIELDS =
+  "user_id,mode,playlist_url,playlist_title,jam_url,playlist_updated_at,jam_updated_at,brightness,version,updated_at,display_colors,playlist_id,playlist_artwork_url,playlist_code_mode,playlist_invite_url,playlist_has_custom_cover";
+
+const STORED_PLAYLIST_FIELDS =
+  "playlist_id,playlist_artwork_url,playlist_title,playlist_url,display_colors,version,playlist_code_mode,playlist_invite_url,playlist_has_custom_cover";
+
+type StoredPlaylist = {
+  playlist_id: string;
+  playlist_artwork_url: string | null;
+  playlist_title: string;
+  playlist_url: string;
+  display_colors: import("../display-theme").DisplayColorMap;
+  version: number;
+  playlist_code_mode: import("../types").PlaylistCodeMode;
+  playlist_invite_url: string;
+  playlist_has_custom_cover: boolean;
+  playlist_cover_jpeg?: string | null;
+  metadata_checked: boolean;
+};
+
+type SpotifyPlaylistImage = {
+  url?: unknown;
+  width?: number | null;
+  height?: number | null;
+};
+
+function chooseArtwork(value: unknown): string | null {
+  if (!Array.isArray(value)) return null;
+  const images = value.filter(
+    (image): image is SpotifyPlaylistImage => !!image && typeof image === "object",
+  );
+  return (
+    images
+      .filter(({ width, height }) => typeof width === "number" && width > 0 && width === height)
+      .map(({ url }) => spotifyArtworkUrl(url))
+      .find(Boolean) ??
+    images.map(({ url }) => spotifyArtworkUrl(url)).find(Boolean) ??
+    null
+  );
+}
+
+export const PLAYLIST_LIBRARY_PAGE_SIZE = 20;
+export const PLAYLIST_LIBRARY_MAX_OFFSET = 100000;
+
+export async function playlistLibrary(userId: string, offset: number) {
+  const result = await spotify(
+    userId,
+    "/me/playlists?" + new URLSearchParams({
+      limit: String(PLAYLIST_LIBRARY_PAGE_SIZE),
+      offset: String(offset),
+    }),
+  );
+  const entries: unknown[] = Array.isArray(result?.items) ? result.items : [];
+  const items = entries.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const { id, name, images } = entry as Record<string, unknown>;
+    if (typeof id !== "string" || !/^[A-Za-z0-9]{22}$/.test(id)) return [];
+    return [{
+      id,
+      title: typeof name === "string" ? name.trim().slice(0, 100) || "Untitled playlist" : "Untitled playlist",
+      artwork_url: chooseArtwork(images),
+      url: "https://open.spotify.com/playlist/" + id,
+    }];
+  });
+  const next = offset + PLAYLIST_LIBRARY_PAGE_SIZE;
+  return {
+    items,
+    next_offset: result?.next && next <= PLAYLIST_LIBRARY_MAX_OFFSET ? next : null,
+  };
+}
+
 export type PlaylistMetadata = {
   id: string;
   title: string;
@@ -83,11 +154,7 @@ export async function playlistMetadataById(
   const title = String(data.name || titleFallback || "Shared playlist")
     .trim()
     .slice(0, 100);
-  const images = Array.isArray(data.images) ? data.images : [];
-  const artwork =
-    images
-      .map((image: { url?: unknown }) => spotifyArtworkUrl(image.url))
-      .find(Boolean) || null;
+  const artwork = chooseArtwork(data.images);
   return {
     id,
     title,
@@ -114,14 +181,19 @@ export async function resolvePlaylistMetadata(
   );
 }
 
-export async function storedPlaylist(userId: string) {
+export async function storedPlaylist(
+  userId: string,
+  { includeCustomCover = false } = {},
+): Promise<StoredPlaylist> {
+  const fields = includeCustomCover
+    ? STORED_PLAYLIST_FIELDS + ",playlist_cover_jpeg"
+    : STORED_PLAYLIST_FIELDS;
   const { data, error } = await admin()
     .from("display_settings")
-    .select(
-      "playlist_id,playlist_artwork_url,playlist_title,playlist_url,display_colors,version",
-    )
+    .select(fields)
     .eq("user_id", userId)
-    .maybeSingle();
+    .maybeSingle()
+    .overrideTypes<Omit<StoredPlaylist, "metadata_checked">, { merge: false }>();
   if (error)
     throw new HttpError(
       503,
@@ -154,10 +226,10 @@ export async function storedPlaylist(userId: string) {
       })
       .eq("user_id", userId)
       .eq("playlist_url", data.playlist_url)
-      .select(
-        "playlist_id,playlist_artwork_url,playlist_title,playlist_url,display_colors,version",
-      )
-      .maybeSingle();
+      .eq("version", data.version)
+      .select(fields)
+      .maybeSingle()
+      .overrideTypes<Omit<StoredPlaylist, "metadata_checked">, { merge: false }>();
     if (updateError || !hydrated)
       throw new HttpError(
         409,

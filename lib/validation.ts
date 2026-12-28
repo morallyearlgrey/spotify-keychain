@@ -30,16 +30,28 @@ export const settingsSchema = z
     mode: z.enum(["now_playing", "cassette", "playlist", "jam"]),
     playlist_url: spotifyLink,
     playlist_title: z.string().trim().max(100),
+    playlist_code_mode: z.enum(["share", "collaborate"]).optional(),
+    playlist_invite_url: spotifyLink.optional(),
+    playlist_custom_cover: z
+      .string()
+      .max(250000, "Choose a smaller cover image.")
+      .startsWith("data:image/jpeg;base64,", "Choose a JPEG cover image.")
+      .nullable()
+      .optional(),
     jam_url: spotifyLink,
     brightness: z.number().int().min(0).max(255),
     display_colors: displayColorsSchema.optional(),
   })
   .superRefine((v, ctx) => {
-    if (v.mode === "playlist" && !v.playlist_url)
+    if (
+      v.mode === "playlist" &&
+      !v.playlist_url &&
+      !(v.playlist_code_mode === "collaborate" && v.playlist_invite_url)
+    )
       ctx.addIssue({
         code: "custom",
         path: ["playlist_url"],
-        message: "Add a collaboration invitation first.",
+        message: "Choose a playlist or enter its link.",
       });
     if (v.mode === "jam" && !v.jam_url)
       ctx.addIssue({

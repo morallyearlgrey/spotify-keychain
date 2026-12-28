@@ -2,6 +2,8 @@ export type Mode = "now_playing" | "cassette" | "playlist" | "jam";
 export function isPlaybackMode(mode: string): mode is "now_playing" | "cassette" {
   return mode === "now_playing" || mode === "cassette";
 }
+export type PlaylistCodeMode = "share" | "collaborate";
+
 export type Settings = {
   user_id?: string;
   mode: Mode;
@@ -15,6 +17,12 @@ export type Settings = {
   display_colors?: import("./display-theme").DisplayColorMap;
   playlist_id?: string;
   playlist_artwork_url?: string | null;
+  playlist_code_mode?: PlaylistCodeMode;
+  playlist_invite_url?: string;
+  playlist_has_custom_cover?: boolean;
+};
+export type SettingsUpdate = Settings & {
+  playlist_custom_cover?: string | null;
 };
 export type Profile = {
   id: string;
@@ -56,6 +64,9 @@ export const DEFAULT_SETTINGS: Settings = {
   mode: "now_playing",
   playlist_url: "",
   playlist_title: "",
+  playlist_code_mode: "share",
+  playlist_invite_url: "",
+  playlist_has_custom_cover: false,
   jam_url: "",
   version: 0,
   brightness: 200,

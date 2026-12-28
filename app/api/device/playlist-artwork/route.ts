@@ -35,10 +35,12 @@ async function download(value: string) {
 export async function GET(request: Request) {
   try {
     const device = await deviceIdentity(request);
-    const settings = await storedPlaylist(device.user_id);
+    const settings = await storedPlaylist(device.user_id, { includeCustomCover: true });
     const version = new URL(request.url).searchParams.get("v");
     if (version !== null && version !== String(settings.version))
       throw new HttpError(409, "Playlist changed. Refresh the display state.");
+    if (settings.playlist_cover_jpeg)
+      return imageResponse(Buffer.from(settings.playlist_cover_jpeg, "base64"));
     let bytes = settings.playlist_artwork_url
       ? await download(settings.playlist_artwork_url)
       : null;

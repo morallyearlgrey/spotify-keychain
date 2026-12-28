@@ -5,6 +5,7 @@ import {
   HttpError,
   json,
 } from "@/lib/server/supabase";
+import { DISPLAY_SETTINGS_FIELDS } from "@/lib/server/playlist";
 import { DEFAULT_SETTINGS } from "@/lib/types";
 export async function GET() {
   try {
@@ -14,7 +15,7 @@ export async function GET() {
       db.from("profiles").select("*").eq("id", user.id).maybeSingle(),
       db
         .from("display_settings")
-        .select("*")
+        .select(DISPLAY_SETTINGS_FIELDS)
         .eq("user_id", user.id)
         .maybeSingle(),
       db

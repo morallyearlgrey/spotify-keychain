@@ -4,9 +4,10 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, Check, Radio } from "lucide-react";
 import { Mode, isPlaybackMode } from "@/lib/types";
-import { useApp, post } from "./app-provider";
+import { useApp } from "./app-provider";
 import { getDisplayColors } from "@/lib/display-theme";
-import { LcdPreview } from "./lcd-preview";
+import { LcdPreview, savedPlaylistPreview } from "./lcd-preview";
+import { SharedPlaylistForm } from "./shared-playlist-form";
 
 const modes: {
   id: Mode;
@@ -29,7 +30,7 @@ const modes: {
   {
     id: "playlist",
     name: "Shared playlist",
-    description: "Show a playlist cover and a Spotify Code people can scan.",
+    description: "Show a playlist cover with a Spotify Code or a collaborator QR.",
     color: "#658761",
   },
   {
@@ -155,10 +156,7 @@ export function Displays() {
                       connected={state.connected}
                       colors={getDisplayColors(state.settings, selected)}
                       stale={Boolean(state.playback_error)}
-                      playlistId={state.settings.playlist_id || ""}
-                      playlistArtwork={
-                        state.settings.playlist_artwork_url || ""
-                      }
+                      {...savedPlaylistPreview(state.settings)}
                     />
                     <span className="polaroid-caption">
                       {!state.playback && isPlaybackMode(selected)
@@ -209,87 +207,40 @@ export function Displays() {
 }
 
 export function DisplayForm({ mode }: { mode: "playlist" | "jam" }) {
-  const { state, save } = useApp(),
-    router = useRouter();
-  const isPlaylist = mode === "playlist";
-  const [playlistMetadata, setPlaylistMetadata] = useState<{
-    url: string;
-    id: string;
-    artwork_url: string;
-  } | null>(null);
-  const [draftLink, setLink] = useState<string | null>(null),
-    [draftTitle, setTitle] = useState<string | null>(null),
-    [busy, setBusy] = useState(false),
-    [message, setMessage] = useState(""),
-    [saved, setSaved] = useState(false);
-  const link =
-      draftLink ??
-      (isPlaylist ? state.settings.playlist_url : state.settings.jam_url),
-    title = draftTitle ?? state.settings.playlist_title;
-  const savedPlaylist = link === state.settings.playlist_url;
-  const previewMetadata =
-    playlistMetadata?.url === link ? playlistMetadata : null;
-  const previewPlaylistId =
-    previewMetadata?.id ||
-    (savedPlaylist ? state.settings.playlist_id : "") ||
-    link.match(
-      /open\.spotify\.com\/(?:intl-[a-z]+\/)?playlist\/([a-zA-Z0-9]{22})/,
-    )?.[1] ||
-    "";
-  const previewArtwork =
-    previewMetadata?.artwork_url ||
-    (savedPlaylist ? state.settings.playlist_artwork_url : "") ||
-    "";
+  return mode === "playlist" ? <SharedPlaylistForm /> : <JamForm />;
+}
+
+function JamForm() {
+  const { state, save } = useApp();
+  const router = useRouter();
+  const [draftLink, setLink] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [saved, setSaved] = useState(false);
+  const link = draftLink ?? state.settings.jam_url;
+
   async function clearInvitation() {
     setLink("");
-    setPlaylistMetadata(null);
     setSaved(false);
     if (!state.profile) return;
     setBusy(true);
     try {
       await save({
         ...state.settings,
-        mode:
-          state.settings.mode === mode ? "now_playing" : state.settings.mode,
-        playlist_url: isPlaylist ? "" : state.settings.playlist_url,
-        playlist_title: isPlaylist ? "" : state.settings.playlist_title,
-        jam_url: isPlaylist ? state.settings.jam_url : "",
+        mode: state.settings.mode === "jam" ? "now_playing" : state.settings.mode,
+        jam_url: "",
       });
       setMessage("Invitation cleared. Your keychain will update when online.");
       setSaved(true);
-    } catch (e) {
-      setMessage((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function lookup() {
-    if (!link) {
-      setMessage("Add your playlist invitation first.");
-      return;
-    }
-    setBusy(true);
-    setMessage("");
-    try {
-      const data = await post("/api/playlist", { url: link });
-      setTitle(data.title);
-      setPlaylistMetadata({
-        url: link,
-        id: data.id,
-        artwork_url: data.artwork_url || "",
-      });
     } catch (error) {
-      setMessage(
-        error instanceof Error
-          ? error.message
-          : "Could not find your playlist.",
-      );
+      setMessage((error as Error).message);
     } finally {
       setBusy(false);
     }
   }
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
     if (!state.profile) {
       router.push("/login");
       return;
@@ -297,21 +248,16 @@ export function DisplayForm({ mode }: { mode: "playlist" | "jam" }) {
     setBusy(true);
     setSaved(false);
     try {
-      await save({
-        ...state.settings,
-        mode,
-        playlist_url: isPlaylist ? link : state.settings.playlist_url,
-        playlist_title: isPlaylist ? title : state.settings.playlist_title,
-        jam_url: isPlaylist ? state.settings.jam_url : link,
-      });
+      await save({ ...state.settings, mode: "jam", jam_url: link });
       setMessage("Saved. Waiting for your keychain to sync.");
       setSaved(true);
-    } catch (e) {
-      setMessage((e as Error).message);
+    } catch (error) {
+      setMessage((error as Error).message);
     } finally {
       setBusy(false);
     }
   }
+
   return (
     <section className="content-page">
       <Link href="/displays" className="back-link">
@@ -319,17 +265,11 @@ export function DisplayForm({ mode }: { mode: "playlist" | "jam" }) {
         All displays
       </Link>
       <div className="page-heading">
-        <h1 className="page-title">
-          {isPlaylist ? "Shared playlist" : "Jam invitation"}
-        </h1>
+        <h1 className="page-title">Jam invitation</h1>
       </div>
       <div className="editor-grid">
         <form className="glass form-panel" onSubmit={submit}>
-          <p className="muted">
-            {isPlaylist
-              ? "In Spotify, open your playlist → Invite collaborators → Copy link."
-              : "In Spotify, start a Jam → Invite → Share link."}
-          </p>
+          <p className="muted">In Spotify, start a Jam → Invite → Share link.</p>
           <label htmlFor="invite">Invitation link</label>
           <input
             id="invite"
@@ -345,94 +285,37 @@ export function DisplayForm({ mode }: { mode: "playlist" | "jam" }) {
             placeholder="https://spotify.link/…"
             autoComplete="off"
           />
-          {isPlaylist && (
-            <>
-              <div className="field-label">
-                <label htmlFor="playlist-name">Playlist name</label>
-                <button
-                  className="text-button"
-                  type="button"
-                  onClick={lookup}
-                  disabled={busy || !state.profile}
-                >
-                  Find name &amp; cover
-                </button>
-              </div>
-              <input
-                id="playlist-name"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Our shared soundtrack"
-                maxLength={100}
-              />
-              <p className="field-help">
-                Spotify Codes open the playlist. Use the collaborator invitation
-                to join. Keep the complete invitation link, including its
-                parameters.
-              </p>
-            </>
-          )}
-          {!isPlaylist && (
-            <p className="field-help">
-              Replace the invitation when you start a new Spotify Jam.
-            </p>
-          )}
+          <p className="field-help">Replace the invitation when you start a new Spotify Jam.</p>
           <button className="button primary full" disabled={busy}>
-            {saved ? <Check size={18} /> : <Radio size={18} />}{" "}
+            {saved ? <Check size={18} /> : <Radio size={18} />}
             {busy
               ? "Saving…"
               : state.profile
                 ? "Apply to keychain"
                 : "Connect Spotify to apply"}
           </button>
-          <button
-            type="button"
-            className="text-button"
-            onClick={clearInvitation}
-            disabled={busy}
-          >
+          <button type="button" className="text-button" onClick={clearInvitation} disabled={busy}>
             Clear saved invitation
           </button>
-          <p
-            className={saved ? "success-message" : "form-message"}
-            role="status"
-          >
-            {message}
-          </p>
+          <p className={saved ? "success-message" : "form-message"} role="status">{message}</p>
         </form>
         <div className="editor-preview">
           <LcdPreview
-            mode={mode}
+            mode="jam"
             link={link}
-            title={title}
             spotifyName={state.profile?.spotify_name}
             connected={state.connected}
-            colors={getDisplayColors(state.settings, mode)}
-            playlistId={previewPlaylistId}
-            playlistArtwork={previewArtwork}
+            colors={getDisplayColors(state.settings, "jam")}
           />
-          <p className="sample-label">
-            {link
-              ? isPlaylist
-                ? "Spotify Code · scan inside Spotify"
-                : "QR preview · scan to test"
-              : "Add a link to preview your invitation"}
-          </p>
+          <p className="sample-label">{link ? "QR preview · scan to test" : "Add a link to preview your invitation"}</p>
           {link && (
             <a
               className="text-link"
-              href={
-                /^https:\/\/(open\.spotify\.com|spotify\.link)\//.test(link)
-                  ? link
-                  : undefined
-              }
+              href={/^https:\/\/(open\.spotify\.com|spotify\.link)\//.test(link) ? link : undefined}
               target="_blank"
               rel="noopener noreferrer"
             >
-              {isPlaylist
-                ? "Open collaborator invitation"
-                : "Test invitation in Spotify"}{" "}
-              <ArrowRight size={15} />
+              Test invitation in Spotify <ArrowRight size={15} />
             </a>
           )}
         </div>

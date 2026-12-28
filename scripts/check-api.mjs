@@ -7,6 +7,8 @@ for (const endpoint of [
   "/api/device/playlist-code",
   "/api/playlist/code?id=37i9dQZF1DXcBWIGoYBM5M",
   "/api/playlist?id=37i9dQZF1DXcBWIGoYBM5M",
+  "/api/playlist/library",
+  "/api/playlist/cover",
   "/api/playback",
 ]) {
   const r = await fetch(base + endpoint);

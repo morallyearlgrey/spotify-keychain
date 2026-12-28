@@ -1,13 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  PLAYLIST_INVITE_QR_MODULE_LIMIT,
   codeBackground,
   codeBarColor,
+  isPlainPlaylistShareLink,
+  playlistCodeMode,
   playlistCodeUrl,
+  playlistDisplayTitle,
   playlistIdFromUrl,
   spotifyArtworkUrl,
   spotifyPlaylistLink,
 } from "../lib/playlist-assets";
+
+import { deviceQr } from "../lib/server/qr";
+import { settingsSchema } from "../lib/validation";
 
 const id = "37i9dQZF1DXcBWIGoYBM5M";
 
@@ -79,4 +86,45 @@ test("official Code URLs use a supported source size and contrasting bars for cu
   );
   for (const value of ["", "../other", id + "/extra", "spotify:playlist:" + id])
     assert.equal(playlistCodeUrl(value, "#101714"), null);
+});
+
+
+test("collaboration falls back to the playlist share Code until there is an invitation", () => {
+  const invite = "https://open.spotify.com/playlist/" + id + "?pt=private-invite";
+  assert.equal(playlistCodeMode(undefined, invite), "share");
+  assert.equal(playlistCodeMode("share", invite), "share");
+  assert.equal(playlistCodeMode("collaborate", ""), "share");
+  assert.equal(playlistCodeMode("collaborate", invite), "collaborate");
+  assert.equal(playlistDisplayTitle("Road Trip", "share"), "open Road Trip on Spotify");
+  assert.equal(playlistDisplayTitle("Road Trip", "collaborate"), "add songs to Road Trip!");
+});
+
+test("saved collaborator URLs retain the full token, with space left for readable QR modules", () => {
+  const invite = "https://open.spotify.com/playlist/" + id + "?si=share&pt=a%2Bb%2Fc%3D";
+  const result = settingsSchema.parse({
+    mode: "playlist",
+    playlist_url: "",
+    playlist_title: "",
+    playlist_code_mode: "collaborate",
+    playlist_invite_url: invite,
+    jam_url: "",
+    brightness: 200,
+  });
+  assert.equal(result.playlist_invite_url, invite);
+  const packed = deviceQr(invite, PLAYLIST_INVITE_QR_MODULE_LIMIT);
+  assert.ok(Math.floor(174 / (packed.size + 8)) >= 2);
+  assert.throws(
+    () => deviceQr(invite + "abcdefg".repeat(85), PLAYLIST_INVITE_QR_MODULE_LIMIT),
+    /too long/,
+  );
+});
+
+
+test("ordinary direct share links are recognized without rejecting new invite token formats", () => {
+  const url = "https://open.spotify.com/playlist/" + id;
+  assert.equal(isPlainPlaylistShareLink(url), true);
+  assert.equal(isPlainPlaylistShareLink(url + "?si=share&utm_source=app"), true);
+  assert.equal(isPlainPlaylistShareLink(url + "?pt=invitation"), false);
+  assert.equal(isPlainPlaylistShareLink(url + "?invite_token=another-format"), false);
+  assert.equal(isPlainPlaylistShareLink("https://spotify.link/opaque"), false);
 });

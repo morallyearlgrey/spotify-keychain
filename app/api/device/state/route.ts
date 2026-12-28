@@ -4,6 +4,12 @@ import { playback } from "@/lib/server/spotify";
 import { deviceQr } from "@/lib/server/qr";
 import { isPlaybackMode } from "@/lib/types";
 import { getDisplayColors } from "@/lib/display-theme";
+import {
+  PLAYLIST_INVITE_QR_MODULE_LIMIT,
+  playlistCodeMode,
+  playlistDisplayTitle,
+  playlistIdFromUrl,
+} from "@/lib/playlist-assets";
 export async function GET(request: Request) {
   try {
     const device = await deviceIdentity(request);
@@ -12,7 +18,7 @@ export async function GET(request: Request) {
       await Promise.all([
         db
           .from("display_settings")
-          .select("*")
+          .select("version,mode,brightness,display_colors,playlist_url,playlist_id,playlist_title,playlist_code_mode,playlist_invite_url,playlist_artwork_url,playlist_has_custom_cover,jam_url")
           .eq("user_id", device.user_id)
           .single(),
         db
@@ -45,29 +51,40 @@ export async function GET(request: Request) {
         stale = true;
       }
     }
-    const link =
-      settings.mode === "playlist"
-        ? settings.playlist_url
-        : settings.mode === "jam"
-          ? settings.jam_url
-          : "";
     const colors = getDisplayColors(settings, settings.mode);
+    const playlistActive = settings.mode === "playlist" && Boolean(settings.playlist_url);
+    const id = settings.playlist_id || playlistIdFromUrl(settings.playlist_url);
+    const hasPlaylistCover = Boolean(
+      settings.playlist_has_custom_cover || settings.playlist_artwork_url || !settings.playlist_id,
+    );
+    let codeMode = playlistCodeMode(settings.playlist_code_mode, settings.playlist_invite_url);
     let qr = null;
-    // Keep the old QR field for older firmware. The new playlist renderer uses
-    // the genuine Spotify Code image; long collaboration tokens stay intact.
-    try { qr = link ? deviceQr(link) : null; } catch { /* A Spotify Code needs only the playlist URI. */ }
+    try {
+      if (settings.mode === "jam" && settings.jam_url) {
+        qr = deviceQr(settings.jam_url);
+      } else if (playlistActive && codeMode === "collaborate") {
+        qr = deviceQr(settings.playlist_invite_url, PLAYLIST_INVITE_QR_MODULE_LIMIT);
+      } else if (playlistActive && id) {
+        // Very old sketches use QR codes for public playlist sharing.
+        qr = deviceQr("https://open.spotify.com/playlist/" + id);
+      }
+    } catch {
+      // Saved legacy invitations may be too large. The playlist Code still works.
+      if (playlistActive) codeMode = "share";
+    }
     const spotifyName = profile?.spotify_name?.trim();
     return json({
       version: settings.version,
       mode: settings.mode,
       brightness: settings.brightness,
+      playlist_code_mode: playlistActive ? codeMode : undefined,
       connected: !!connection,
       primary_color: colors.primary,
       secondary_color: colors.secondary,
       stale,
       title:
         settings.mode === "playlist"
-          ? "add songs to " + (settings.playlist_title || "this playlist") + "!"
+          ? playlistDisplayTitle(settings.playlist_title, codeMode)
           : settings.mode === "jam"
             ? "join " + (spotifyName ? spotifyName + "'s" : "your") + " jam!"
             : settings.mode === "cassette"
@@ -76,8 +93,12 @@ export async function GET(request: Request) {
       qr,
       playback: current,
       message,
-      playlist_artwork_path: settings.mode === "playlist" && link ? "/api/device/playlist-artwork?v=" + settings.version : null,
-      spotify_code_path: settings.mode === "playlist" && link ? "/api/device/playlist-code?v=" + settings.version : null,
+      playlist_artwork_path: playlistActive && hasPlaylistCover
+        ? "/api/device/playlist-artwork?v=" + settings.version
+        : null,
+      spotify_code_path: playlistActive && codeMode === "share"
+        ? "/api/device/playlist-code?v=" + settings.version
+        : null,
       artwork_path: current?.artwork
         ? "/api/device/artwork?track_id=" + encodeURIComponent(current.track_id) + "&v=" + settings.version
         : null,

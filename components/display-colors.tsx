@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { Check, Palette } from "lucide-react";
 import { useApp } from "./app-provider";
-import { LcdPreview } from "./lcd-preview";
+import { LcdPreview, savedPlaylistPreview } from "./lcd-preview";
 import {
   COLOR_MODES,
   DEFAULT_DISPLAY_COLORS,
@@ -206,8 +206,7 @@ export function DisplayColors() {
             title={state.settings.playlist_title}
             spotifyName={state.profile?.spotify_name}
             connected={state.connected}
-            playlistId={state.settings.playlist_id || ""}
-            playlistArtwork={state.settings.playlist_artwork_url || ""}
+            {...savedPlaylistPreview(state.settings)}
           />
           <span className="sample-label">
             {NAMES[mode]} · live color preview

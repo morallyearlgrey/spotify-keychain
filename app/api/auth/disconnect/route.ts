@@ -22,6 +22,11 @@ export async function POST(request: Request) {
         mode: "now_playing",
         playlist_url: "",
         playlist_title: "",
+        playlist_id: "",
+        playlist_artwork_url: null,
+        playlist_code_mode: "share",
+        playlist_invite_url: "",
+        playlist_cover_jpeg: null,
         jam_url: "",
       })
       .eq("user_id", user.id);

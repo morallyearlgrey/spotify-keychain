@@ -1,3 +1,5 @@
+import type { PlaylistCodeMode } from "./types";
+
 const HEX = /^#[0-9a-f]{6}$/i;
 const PLAYLIST_ID = /^[A-Za-z0-9]{22}$/;
 
@@ -24,6 +26,18 @@ export function playlistIdFromUrl(value: string): string | null {
       /^\/(?:intl-[a-z]{2}\/)?playlist\/([A-Za-z0-9]{22})\/?$/,
     )?.[1] || null
   );
+}
+
+// Spotify can change its invite parameters. Only reject links that definitely
+// look like an ordinary share and allow shortened links to be checked by ID.
+export function isPlainPlaylistShareLink(value: string): boolean {
+  const url = spotifyPlaylistLink(value);
+  if (!url || !playlistIdFromUrl(value)) return false;
+  const knownShareKeys = new Set(["si", "nd", "dlsi", "context", "go", "sp_cid"]);
+  for (const [key, parameter] of url.searchParams) {
+    if (parameter && !knownShareKeys.has(key) && !key.startsWith("utm_")) return false;
+  }
+  return true;
 }
 
 export function spotifyArtworkUrl(value: unknown): string | null {
@@ -71,4 +85,22 @@ export function playlistCodeUrl(id: string, background: string): string | null {
   // https://www.spotifycodes.com/js/app.min.23e05782.js . Request its supported
   // 640px size, then preserve the complete rectangle and logo when resizing.
   return `https://scannables.scdn.co/uri/plain/jpeg/${color.slice(1)}/${codeBarColor(color)}/640/spotify:playlist:${id}`;
+}
+
+
+// A collaborator link must fit at two LCD pixels per QR module, including margins.
+export const PLAYLIST_INVITE_QR_MODULE_LIMIT = 87;
+
+export function playlistCodeMode(
+  requested: PlaylistCodeMode | undefined,
+  inviteUrl: string | undefined,
+): PlaylistCodeMode {
+  return requested === "collaborate" && inviteUrl?.trim() ? "collaborate" : "share";
+}
+
+export function playlistDisplayTitle(name: string, mode: PlaylistCodeMode): string {
+  const title = name.trim() || "this playlist";
+  return mode === "collaborate"
+    ? "add songs to " + title + "!"
+    : "open " + title + " on Spotify";
 }

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
-import type { Mode, Playback } from "@/lib/types";
+import type { Mode, Playback, Settings } from "@/lib/types";
 import { clock } from "@/lib/validation";
 import { HEX_COLOR } from "@/lib/display-theme";
 import { playlistIdFromUrl } from "@/lib/playlist-assets";
@@ -26,6 +26,17 @@ const SAMPLE: Playback = {
 const DEFAULT_COLORS = { primary: "#101714", secondary: "#1ed760" };
 export type PreviewColors = typeof DEFAULT_COLORS;
 
+export function savedPlaylistPreview(settings: Settings) {
+  return {
+    playlistId: settings.playlist_id || "",
+    playlistArtwork: settings.playlist_has_custom_cover
+      ? "/api/playlist/cover?v=" + settings.version
+      : settings.playlist_artwork_url || "",
+    playlistCodeMode: settings.playlist_code_mode,
+    playlistInvite: settings.playlist_invite_url || "",
+  };
+}
+
 function SpotifyMark({ fg, bg }: LcdPalette) {
   return (
     <g>
@@ -44,13 +55,17 @@ function SpotifyMark({ fg, bg }: LcdPalette) {
 
 function Cover({
   artwork,
+  x = 28,
   y,
+  size = 184,
   mode,
   palette,
   hasPlaylist = false,
 }: {
   artwork?: string | null;
+  x?: number;
   y: number;
+  size?: number;
   mode: "playlist" | "now_playing";
   palette: LcdPalette;
   hasPlaylist?: boolean;
@@ -59,35 +74,35 @@ function Cover({
   const playlist = mode === "playlist";
   const unavailable = failed || (!artwork && hasPlaylist);
   const outline = playlist
-    ? { x: 27, y: y - 1, width: 186, height: 186 }
-    : { x: 28, y, width: 184, height: 184 };
+    ? { x: x - 1, y: y - 1, width: size + 2, height: size + 2 }
+    : { x, y, width: size, height: size };
   return (
     <g>
       <rect {...outline} fill={palette.accent} />
       <rect
         data-lcd-cover-slot
-        x={28}
+        x={x}
         y={y}
-        width={184}
-        height={184}
+        width={size}
+        height={size}
         fill={palette.bg}
       />
       {!!artwork && !failed ? (
         <image
           aria-label={playlist ? "Playlist cover" : "Album cover"}
           href={artwork}
-          x={28}
+          x={x}
           y={y}
-          width={184}
-          height={184}
+          width={size}
+          height={size}
           preserveAspectRatio="xMidYMid meet"
           onError={() => setFailed(true)}
         />
       ) : playlist ? (
         <BitmapText
-          value={unavailable ? "Cover unavailable" : "Playlist cover"}
-          x={unavailable ? 47 : 78}
-          y={134}
+          value={unavailable ? (size === 92 ? "Unavailable" : "Cover unavailable") : "Playlist cover"}
+          x={unavailable ? (size === 92 ? 84 : 47) : 78}
+          y={size === 92 ? 83 : 134}
           color={palette.muted}
         />
       ) : (
@@ -140,26 +155,49 @@ function PlaylistCode({
   );
 }
 
+function invitationQr(link: string, size: number, top: number, minScale: number) {
+  if (!link) return null;
+  try {
+    const { modules } = QRCode.create(link, { errorCorrectionLevel: "M" });
+    if (modules.size > 100) return null;
+    const scale = Math.floor(size / (modules.size + 8));
+    if (scale < minScale) return null;
+    const side = (modules.size + 8) * scale;
+    const x = Math.floor((240 - side) / 2);
+    const y = top + Math.floor((size - side) / 2);
+    let path = "";
+    for (let row = 0; row < modules.size; row++)
+      for (let col = 0; col < modules.size; col++)
+        if (modules.data[row * modules.size + col])
+          path += "M" + (x + (col + 4) * scale) + " " + (y + (row + 4) * scale) + "h" + scale + "v" + scale + "h-" + scale + "z";
+    return { x, y, side, path };
+  } catch {
+    return null;
+  }
+}
+
+function InvitationMark({
+  qr: { x, y, side, path },
+  border,
+  accent,
+  label,
+}: {
+  qr: NonNullable<ReturnType<typeof invitationQr>>;
+  border: number;
+  accent: string;
+  label: string;
+}) {
+  return (
+    <g aria-label={label} shapeRendering="crispEdges">
+      <rect x={x - border} y={y - border} width={side + border * 2} height={side + border * 2} fill={accent} />
+      <rect x={x} y={y} width={side} height={side} fill="#ffffff" />
+      <path d={path} fill="#000000" />
+    </g>
+  );
+}
+
 function JamArt({ link, palette }: { link: string; palette: LcdPalette }) {
-  const qr = useMemo(() => {
-    if (!link) return null;
-    try {
-      const { modules } = QRCode.create(link, { errorCorrectionLevel: "M" });
-      if (modules.size > 100) return null;
-      const scale = Math.floor(216 / (modules.size + 8));
-      const side = (modules.size + 8) * scale;
-      const x = Math.floor((240 - side) / 2);
-      const y = 78 + Math.floor((216 - side) / 2);
-      let path = "";
-      for (let row = 0; row < modules.size; row++)
-        for (let col = 0; col < modules.size; col++)
-          if (modules.data[row * modules.size + col])
-            path += `M${x + (col + 4) * scale} ${y + (row + 4) * scale}h${scale}v${scale}h-${scale}z`;
-      return { x, y, side, path };
-    } catch {
-      return null;
-    }
-  }, [link]);
+  const qr = useMemo(() => invitationQr(link, 216, 78, 2), [link]);
   if (!qr)
     return (
       <>
@@ -167,15 +205,25 @@ function JamArt({ link, palette }: { link: string; palette: LcdPalette }) {
         <BitmapText value="Choose a link on your website." x={14} y={166} color={palette.muted} />
       </>
     );
-  const { x, y, side, path } = qr;
   return (
     <>
-      <g aria-label="Invitation QR code" shapeRendering="crispEdges">
-        <rect x={x - 4} y={y - 4} width={side + 8} height={side + 8} fill={palette.accent} />
-        <rect x={x} y={y} width={side} height={side} fill="#ffffff" />
-        <path d={path} fill="#000000" />
-      </g>
+      <InvitationMark qr={qr} border={4} accent={palette.accent} label="Invitation QR code" />
       <BitmapText value="Scan to join in Spotify" x={48} y={306} color={palette.muted} />
+    </>
+  );
+}
+
+function CollaboratorArt({ link, palette }: { link: string; palette: LcdPalette }) {
+  const qr = useMemo(() => invitationQr(link, 174, 133, 2), [link]);
+  return qr ? (
+    <>
+      <InvitationMark qr={qr} border={2} accent={palette.accent} label="Collaborator invitation QR code" />
+      <BitmapText value="Scan with your camera" x={12} y={310} color={palette.muted} />
+    </>
+  ) : (
+    <>
+      <BitmapText value="Invitation unavailable" x={12} y={204} color={palette.fg} />
+      <BitmapText value="Update the link online." x={12} y={218} color={palette.muted} />
     </>
   );
 }
@@ -192,6 +240,8 @@ export function LcdPreview({
   colors = DEFAULT_COLORS,
   playlistId = "",
   playlistArtwork = "",
+  playlistCodeMode = "share",
+  playlistInvite = "",
 }: {
   mode: Mode;
   playback?: Playback | null;
@@ -204,6 +254,8 @@ export function LcdPreview({
   colors?: PreviewColors;
   playlistId?: string;
   playlistArtwork?: string;
+  playlistCodeMode?: "share" | "collaborate";
+  playlistInvite?: string;
 }) {
   const p = sample ? SAMPLE : playback;
   const showLiveTime = mode === "cassette" || (mode === "now_playing" && p?.is_playing);
@@ -233,7 +285,10 @@ export function LcdPreview({
   let description;
 
   if (mode === "playlist") {
-    const playlistTitle = `add songs to ${title || "this playlist"}!`;
+    const invite = playlistInvite.trim();
+    const collaborate = playlistCodeMode === "collaborate" && Boolean(invite);
+    const name = title || "this playlist";
+    const playlistTitle = collaborate ? "add songs to " + name + "!" : "open " + name + " on Spotify";
     const id = /^[a-zA-Z0-9]{22}$/.test(playlistId)
       ? playlistId
       : playlistIdFromUrl(link) || "";
@@ -241,11 +296,20 @@ export function LcdPreview({
     art = (
       <>
         <BitmapTitle value={playlistTitle} y={7} preferred={1} color={palette.fg} />
-        <Cover key={playlistArtwork} artwork={playlistArtwork} y={48} mode="playlist" palette={palette} hasPlaylist={Boolean(link || id)} />
-        <BitmapText value="Scan in Spotify" x={12} y={239} color={palette.muted} />
-        <rect data-lcd-code-band x={0} y={250} width={240} height={70} fill={palette.bg} />
-        <rect x={0} y={250} width={240} height={1} fill={palette.accent} />
-        <PlaylistCode key={id + primary} id={id} primary={primary} color={palette.fg} muted={palette.muted} />
+        {collaborate ? (
+          <>
+            <Cover key={playlistArtwork} artwork={playlistArtwork} x={74} y={39} size={92} mode="playlist" palette={palette} hasPlaylist />
+            <CollaboratorArt link={invite} palette={palette} />
+          </>
+        ) : (
+          <>
+            <Cover key={playlistArtwork} artwork={playlistArtwork} y={48} mode="playlist" palette={palette} hasPlaylist={Boolean(link || id)} />
+            <BitmapText value="Scan in Spotify" x={12} y={239} color={palette.muted} />
+            <rect data-lcd-code-band x={0} y={250} width={240} height={70} fill={palette.bg} />
+            <rect x={0} y={250} width={240} height={1} fill={palette.accent} />
+            <PlaylistCode key={id + primary} id={id} primary={primary} color={palette.fg} muted={palette.muted} />
+          </>
+        )}
       </>
     );
   } else if (mode === "jam") {

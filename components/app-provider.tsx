@@ -9,7 +9,7 @@ import {
 import {
   AppState,
   DEFAULT_SETTINGS,
-  Settings,
+  SettingsUpdate,
   isPlaybackMode,
 } from "@/lib/types";
 import { WEB_PLAYBACK_POLL_MS } from "@/lib/playback-timing";
@@ -24,7 +24,7 @@ const Context = createContext<{
   state: AppState;
   loading: boolean;
   reload: () => Promise<void>;
-  save: (s: Settings) => Promise<void>;
+  save: (s: SettingsUpdate) => Promise<void>;
 }>({
   state: initial,
   loading: true,
@@ -114,7 +114,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [profileId, state.connected, state.settings.mode]);
   const save = useCallback(
-    async (s: Settings) => {
+    async (s: SettingsUpdate) => {
       await post("/api/settings", s);
       await reload();
     },

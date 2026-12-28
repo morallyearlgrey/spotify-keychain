@@ -204,7 +204,8 @@ export function DisplayColors() {
                 : state.settings.jam_url
             }
             title={state.settings.playlist_title}
-            spotifyName={state.profile?.spotify_name || "Your"}
+            spotifyName={state.profile?.spotify_name}
+            connected={state.connected}
             playlistId={state.settings.playlist_id || ""}
             playlistArtwork={state.settings.playlist_artwork_url || ""}
           />

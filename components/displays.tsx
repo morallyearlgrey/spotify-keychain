@@ -151,7 +151,8 @@ export function Displays() {
                           : state.settings.jam_url
                       }
                       title={state.settings.playlist_title}
-                      spotifyName={state.profile?.spotify_name || "Your"}
+                      spotifyName={state.profile?.spotify_name}
+                      connected={state.connected}
                       colors={getDisplayColors(state.settings, selected)}
                       stale={Boolean(state.playback_error)}
                       playlistId={state.settings.playlist_id || ""}
@@ -404,7 +405,8 @@ export function DisplayForm({ mode }: { mode: "playlist" | "jam" }) {
             mode={mode}
             link={link}
             title={title}
-            spotifyName={state.profile?.spotify_name || "Your"}
+            spotifyName={state.profile?.spotify_name}
+            connected={state.connected}
             colors={getDisplayColors(state.settings, mode)}
             playlistId={previewPlaylistId}
             playlistArtwork={previewArtwork}

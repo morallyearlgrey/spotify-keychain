@@ -3,6 +3,8 @@ import sharp from "sharp";
 import { HttpError } from "./supabase";
 import { codeBackground, playlistCodeUrl } from "../playlist-assets";
 
+// Both previews and the physical LCD use the same image, including quiet zones.
+const CODE_WIDTH = 232;
 const cache = new Map<string, { expires: number; image: Promise<Buffer> }>();
 export { codeBackground, codeBarColor } from "../playlist-assets";
 
@@ -15,7 +17,6 @@ export function spotifyCodeUrl(id: string, background: string): string {
 async function fetchCode(
   id: string,
   background: string,
-  width: 240 | 232,
 ): Promise<Buffer> {
   const response = await fetch(spotifyCodeUrl(id, background), {
     redirect: "error",
@@ -41,7 +42,7 @@ async function fetchCode(
   // Do not crop, trim, draw substitute bars, remove the logo, or recolor the
   // fetched image. The official generator supplies the requested background.
   return sharp(bytes, { limitInputPixels: 2000000 })
-    .resize(width, width / 4, {
+    .resize(CODE_WIDTH, CODE_WIDTH / 4, {
       fit: "contain",
       background: codeBackground(background),
       kernel: "nearest",
@@ -53,13 +54,12 @@ async function fetchCode(
 export async function spotifyCodeJpeg(
   id: string,
   background: string,
-  width: 240 | 232 = 240,
 ): Promise<Buffer> {
   const color = codeBackground(background);
-  const key = id + ":" + color + ":" + width;
+  const key = id + ":" + color;
   const existing = cache.get(key);
   if (existing && existing.expires > Date.now()) return existing.image;
-  const image = fetchCode(id, color, width);
+  const image = fetchCode(id, color);
   cache.set(key, { expires: Date.now() + 300000, image });
   if (cache.size > 32) cache.delete(cache.keys().next().value!);
   try {

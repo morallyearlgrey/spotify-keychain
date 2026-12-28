@@ -13,7 +13,7 @@ export async function GET(request: Request) {
       throw new HttpError(409, "Playlist changed. Refresh the display state.");
     const colors = getDisplayColors(settings, "playlist");
     return imageResponse(
-      await spotifyCodeJpeg(settings.playlist_id, colors.primary, 232),
+      await spotifyCodeJpeg(settings.playlist_id, colors.primary),
     );
   } catch (error) {
     return failure(error);

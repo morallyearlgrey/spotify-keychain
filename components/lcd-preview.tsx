@@ -1,13 +1,13 @@
 "use client";
-/* eslint-disable @next/next/no-img-element -- authenticated Spotify artwork and Code images are displayed without cropping. */
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+
+import { useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
-import { Disc3, WifiOff } from "lucide-react";
-import { Mode, Playback } from "@/lib/types";
-import { clock, displayedProgress } from "@/lib/validation";
-import { contrastInk } from "@/lib/display-theme";
+import type { Mode, Playback } from "@/lib/types";
+import { clock } from "@/lib/validation";
+import { HEX_COLOR } from "@/lib/display-theme";
 import { playlistIdFromUrl } from "@/lib/playlist-assets";
-import { SpotifyIcon } from "./icons";
+import { lcdPalette, lcdProgress, type LcdPalette } from "@/lib/lcd-pixels";
+import { BitmapText, BitmapTitle } from "./lcd-bitmap-text";
 import { CassettePreview } from "./cassette-preview";
 import "@/app/cassette-gallery.css";
 
@@ -24,92 +24,159 @@ const SAMPLE: Playback = {
   fetched_at: 0,
 };
 const DEFAULT_COLORS = { primary: "#101714", secondary: "#1ed760" };
-const HEX = /^#[0-9a-f]{6}$/i;
-export type PreviewColors = { primary: string; secondary: string };
+export type PreviewColors = typeof DEFAULT_COLORS;
 
-export function Qr({ value }: { value: string }) {
-  const data = useMemo(() => {
-    if (!value) return null;
+function SpotifyMark({ fg, bg }: LcdPalette) {
+  return (
+    <g>
+      <circle cx={20} cy={16} r={8} fill={fg} />
+      {[0, 1, 2].map((wave) => {
+        const half = 5.7 - wave * 0.9;
+        const points = Array.from({ length: 13 }, (_, step) => {
+          const t = -1 + step / 6;
+          return `${20 + Math.round(t * half)},${14.5 + wave * 3 - Math.round((1 - t * t) * 1.3)}`;
+        }).join(" ");
+        return <polyline key={wave} points={points} stroke={bg} strokeWidth={2} fill="none" />;
+      })}
+    </g>
+  );
+}
+
+function Cover({
+  artwork,
+  y,
+  mode,
+  palette,
+  hasPlaylist = false,
+}: {
+  artwork?: string | null;
+  y: number;
+  mode: "playlist" | "now_playing";
+  palette: LcdPalette;
+  hasPlaylist?: boolean;
+}) {
+  const [failed, setFailed] = useState(false);
+  const playlist = mode === "playlist";
+  const unavailable = failed || (!artwork && hasPlaylist);
+  const outline = playlist
+    ? { x: 27, y: y - 1, width: 186, height: 186 }
+    : { x: 28, y, width: 184, height: 184 };
+  return (
+    <g>
+      <rect {...outline} fill={palette.accent} />
+      <rect
+        data-lcd-cover-slot
+        x={28}
+        y={y}
+        width={184}
+        height={184}
+        fill={palette.bg}
+      />
+      {!!artwork && !failed ? (
+        <image
+          aria-label={playlist ? "Playlist cover" : "Album cover"}
+          href={artwork}
+          x={28}
+          y={y}
+          width={184}
+          height={184}
+          preserveAspectRatio="xMidYMid meet"
+          onError={() => setFailed(true)}
+        />
+      ) : playlist ? (
+        <BitmapText
+          value={unavailable ? "Cover unavailable" : "Playlist cover"}
+          x={unavailable ? 47 : 78}
+          y={134}
+          color={palette.muted}
+        />
+      ) : (
+        <>
+          <rect x={28.5} y={34.5} width={183} height={183} fill="none" stroke={palette.accent} />
+          <BitmapText value="charmix." x={70} y={112} size={2} color={palette.fg} />
+        </>
+      )}
+    </g>
+  );
+}
+
+function PlaylistCode({
+  id,
+  primary,
+  color,
+  muted,
+}: {
+  id: string;
+  primary: string;
+  color: string;
+  muted: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (!id || failed)
+    return (
+      <>
+        <BitmapText
+          value="Spotify Code unavailable"
+          x={12}
+          y={id ? 280 : 276}
+          color={color}
+        />
+        {!id && (
+          <BitmapText value="Update the playlist link online." x={12} y={295} color={muted} />
+        )}
+      </>
+    );
+  return (
+    <image
+      aria-label="Spotify Code for playlist"
+      href={`/api/playlist/code?id=${encodeURIComponent(id)}&background=${primary.slice(1)}`}
+      x={4}
+      y={256}
+      width={232}
+      height={58}
+      preserveAspectRatio="xMidYMid meet"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+function JamArt({ link, palette }: { link: string; palette: LcdPalette }) {
+  const qr = useMemo(() => {
+    if (!link) return null;
     try {
-      return QRCode.create(value, { errorCorrectionLevel: "M" });
+      const { modules } = QRCode.create(link, { errorCorrectionLevel: "M" });
+      if (modules.size > 100) return null;
+      const scale = Math.floor(216 / (modules.size + 8));
+      const side = (modules.size + 8) * scale;
+      const x = Math.floor((240 - side) / 2);
+      const y = 78 + Math.floor((216 - side) / 2);
+      let path = "";
+      for (let row = 0; row < modules.size; row++)
+        for (let col = 0; col < modules.size; col++)
+          if (modules.data[row * modules.size + col])
+            path += `M${x + (col + 4) * scale} ${y + (row + 4) * scale}h${scale}v${scale}h-${scale}z`;
+      return { x, y, side, path };
     } catch {
       return null;
     }
-  }, [value]);
-  if (!data)
+  }, [link]);
+  if (!qr)
     return (
-      <span className="qr-empty">Add an invitation to preview its QR.</span>
+      <>
+        <BitmapText value="Add an invitation" x={14} y={130} size={2} color={palette.fg} />
+        <BitmapText value="Choose a link on your website." x={14} y={166} color={palette.muted} />
+      </>
     );
-  const n = data.modules.size;
-  let path = "";
-  for (let y = 0; y < n; y++)
-    for (let x = 0; x < n; x++)
-      if (data.modules.data[y * n + x])
-        path += "M" + (x + 4) + "," + (y + 4) + "h1v1h-1z";
+  const { x, y, side, path } = qr;
   return (
-    <svg
-      role="img"
-      aria-label="Invitation QR code"
-      className="qr-code"
-      viewBox={"0 0 " + (n + 8) + " " + (n + 8)}
-      shapeRendering="crispEdges"
-    >
-      <rect width={n + 8} height={n + 8} fill="white" />
-      <path d={path} fill="black" />
-    </svg>
-  );
-}
-
-function PlaylistCover({
-  artwork,
-  title,
-  hasPlaylist,
-}: {
-  artwork: string;
-  title: string;
-  hasPlaylist: boolean;
-}) {
-  const [failed, setFailed] = useState(false);
-  return artwork && !failed ? (
-    <img
-      className="playlist-cover"
-      src={artwork}
-      alt={title + " playlist cover"}
-      onError={() => setFailed(true)}
-    />
-  ) : (
-    <div className="playlist-cover-empty">
-      <Disc3 size={42} strokeWidth={1} />
-      <span>
-        {hasPlaylist ? "Playlist cover unavailable" : "Add a playlist link"}
-      </span>
-    </div>
-  );
-}
-function SpotifyCode({
-  playlistId,
-  primary,
-}: {
-  playlistId: string;
-  primary: string;
-}) {
-  const [failed, setFailed] = useState(false);
-  const src =
-    "/api/playlist/code?id=" +
-    encodeURIComponent(playlistId) +
-    "&background=" +
-    primary.slice(1);
-  return failed ? (
-    <span className="spotify-code-empty">
-      Spotify Code unavailable. Try again.
-    </span>
-  ) : (
-    <img
-      className="playlist-spotify-code"
-      src={src}
-      alt="Spotify Code for playlist"
-      onError={() => setFailed(true)}
-    />
+    <>
+      <g aria-label="Invitation QR code" shapeRendering="crispEdges">
+        <rect x={x - 4} y={y - 4} width={side + 8} height={side + 8} fill={palette.accent} />
+        <rect x={x} y={y} width={side} height={side} fill="#ffffff" />
+        <path d={path} fill="#000000" />
+      </g>
+      <BitmapText value="Scan to join in Spotify" x={48} y={306} color={palette.muted} />
+    </>
   );
 }
 
@@ -119,8 +186,9 @@ export function LcdPreview({
   link = "",
   title = "",
   sample = false,
-  spotifyName = "Your",
+  spotifyName = "",
   stale = false,
+  connected = true,
   colors = DEFAULT_COLORS,
   playlistId = "",
   playlistArtwork = "",
@@ -132,6 +200,7 @@ export function LcdPreview({
   sample?: boolean;
   spotifyName?: string;
   stale?: boolean;
+  connected?: boolean;
   colors?: PreviewColors;
   playlistId?: string;
   playlistArtwork?: string;
@@ -144,144 +213,90 @@ export function LcdPreview({
     const id = setInterval(() => setNow(Date.now()), 200);
     return () => clearInterval(id);
   }, [showLiveTime]);
+
   if (mode === "cassette")
     return (
       <div className="device-frame cassette-device-frame">
         <CassettePreview
           key={`${p?.track_id}:${p?.title}:${p?.artist}`}
           playback={p}
-          sample={sample}
           stale={stale}
           now={now}
         />
       </div>
     );
-  const primary = HEX.test(colors.primary)
-    ? colors.primary
-    : DEFAULT_COLORS.primary;
-  const secondary = HEX.test(colors.secondary)
-    ? colors.secondary
-    : DEFAULT_COLORS.secondary;
-  const ink = contrastInk(primary);
-  const palette = {
-    backgroundColor: primary,
-    color: ink,
-    "--lcd-ink": ink,
-    "--lcd-accent": secondary,
-    "--spotify-line": primary,
-  } as CSSProperties;
-  const playlistName = title || "your playlist";
-  const jamName =
-    spotifyName === "Your" || !spotifyName
-      ? "your jam!"
-      : spotifyName + "'s jam!";
-  const canonicalId = /^[a-zA-Z0-9]{22}$/.test(playlistId)
-    ? playlistId
-    : playlistIdFromUrl(link) || "";
-  if (mode === "playlist")
-    return (
-      <div className="device-frame">
-        <div className="lcd-screen playlist-lcd" style={palette}>
-          <div className="playlist-invitation-title">
-            add songs to {playlistName}!
-          </div>
-          <div className="playlist-cover-wrap">
-            <PlaylistCover
-              key={playlistArtwork}
-              artwork={playlistArtwork}
-              title={playlistName}
-              hasPlaylist={Boolean(canonicalId || link)}
-            />
-          </div>
-          {canonicalId && <span className="playlist-scan-label">Scan in Spotify</span>}
-          <div
-            className="playlist-code-strip"
-            style={{ backgroundColor: primary }}
-          >
-            {canonicalId ? (
-              <SpotifyCode
-                key={canonicalId + primary}
-                playlistId={canonicalId}
-                primary={primary}
-              />
-            ) : (
-              <span className="spotify-code-empty">
-                Find the playlist to preview its Spotify Code.
-              </span>
-            )}
-          </div>
-        </div>
-      </div>
+
+  const primary = HEX_COLOR.test(colors.primary) ? colors.primary : DEFAULT_COLORS.primary;
+  const secondary = HEX_COLOR.test(colors.secondary) ? colors.secondary : DEFAULT_COLORS.secondary;
+  const palette = lcdPalette(primary, secondary);
+  let art;
+  let description;
+
+  if (mode === "playlist") {
+    const playlistTitle = `add songs to ${title || "this playlist"}!`;
+    const id = /^[a-zA-Z0-9]{22}$/.test(playlistId)
+      ? playlistId
+      : playlistIdFromUrl(link) || "";
+    description = playlistTitle;
+    art = (
+      <>
+        <BitmapTitle value={playlistTitle} y={7} preferred={1} color={palette.fg} />
+        <Cover key={playlistArtwork} artwork={playlistArtwork} y={48} mode="playlist" palette={palette} hasPlaylist={Boolean(link || id)} />
+        <BitmapText value="Scan in Spotify" x={12} y={239} color={palette.muted} />
+        <rect data-lcd-code-band x={0} y={250} width={240} height={70} fill={palette.bg} />
+        <rect x={0} y={250} width={240} height={1} fill={palette.accent} />
+        <PlaylistCode key={id + primary} id={id} primary={primary} color={palette.fg} muted={palette.muted} />
+      </>
     );
-  return (
-    <div className="device-frame">
-      <div
-        className={
-          "lcd-screen themed-lcd " + (mode === "jam" ? "jam-lcd" : "player-lcd")
-        }
-        style={palette}
-      >
-        <div
-          className="lcd-label"
-          style={{ "--spotify-line": primary } as CSSProperties}
-        >
-          <SpotifyIcon size={15} />
-          <span>
-            {mode === "now_playing" ? "Now playing on Spotify" : "Spotify Jam"}
-          </span>
-          {stale && <WifiOff size={12} />}
-        </div>
-        {mode === "now_playing" ? (
-          p ? (
-            <>
-              <img
-                className="cover-art"
-                src={p.artwork || "/images/sample-cover.png"}
-                alt={
-                  sample ? "Sample green mountain artwork" : p.album + " cover"
-                }
-              />
-              <div className="track-name">{p.title}</div>
-              <div className="track-artist">{p.artist}</div>
-              <div
-                className="lcd-progress"
-                style={{ backgroundColor: ink + "40" }}
-              >
-                <span
-                  style={{
-                    backgroundColor: secondary,
-                    width:
-                      (displayedProgress(p, now || p.fetched_at) /
-                        Math.max(1, p.duration_ms)) *
-                        100 +
-                      "%",
-                  }}
-                />
-              </div>
-              <div className="lcd-times">
-                <span>{clock(displayedProgress(p, now || p.fetched_at))}</span>
-                <span>{clock(p.duration_ms)}</span>
-              </div>
-            </>
-          ) : (
-            <div className="lcd-empty">
-              <Disc3 size={64} strokeWidth={0.8} />
-              <strong>Nothing playing</strong>
-              <span>Play something on Spotify.</span>
-            </div>
-          )
+  } else if (mode === "jam") {
+    const name = spotifyName.trim();
+    const jamTitle = `join ${name ? name + "'s" : "your"} jam!`;
+    description = jamTitle;
+    art = (
+      <>
+        <BitmapTitle value={jamTitle} y={32} preferred={2} color={palette.fg} />
+        <JamArt link={link} palette={palette} />
+      </>
+    );
+  } else {
+    const duration = p?.duration_ms || 0;
+    const elapsed = p ? lcdProgress(p, now) : 0;
+    const fill = duration ? Math.floor((elapsed * 212) / duration) : 0;
+    const empty = stale ? "Updates paused" : connected ? "Nothing playing" : "Connect Spotify";
+    description = p ? `${p.title} by ${p.artist}` : empty;
+    art = (
+      <>
+        <SpotifyMark {...palette} />
+        <BitmapText value="Now playing on Spotify" x={34} y={12} color={palette.fg} />
+        {p ? (
+          <>
+            <Cover key={p.artwork} artwork={p.artwork} y={34} mode="now_playing" palette={palette} />
+            <BitmapText value={p.title} x={14} y={232} size={2} columns={17} color={palette.fg} />
+            <BitmapText value={p.artist} x={14} y={258} columns={34} color={palette.muted} />
+          </>
         ) : (
           <>
-            <div className="jam-invitation-title">join {jamName}</div>
-            <div className="jam-qr-frame" style={{ borderColor: secondary }}>
-              <Qr value={link} />
-            </div>
-            <div className="qr-hint">
-              {link ? "Scan to join in Spotify" : "Add your Jam invitation"}
-            </div>
+            <BitmapText value={empty} x={14} y={125} size={2} color={palette.fg} />
+            <BitmapText value="Open Spotify and play a song." x={14} y={160} color={palette.muted} />
           </>
         )}
-      </div>
+        <rect x={14} y={281} width={212} height={4} fill={palette.muted} />
+        {fill > 0 && <rect data-lcd-progress x={14} y={281} width={fill} height={4} fill={palette.accent} />}
+        <g aria-hidden="true" data-lcd-elapsed={clock(elapsed)}>
+          <BitmapText value={clock(elapsed)} x={14} y={294} color={palette.muted} />
+          <BitmapText value={clock(duration)} x={190} y={294} color={palette.muted} />
+        </g>
+        {stale && <BitmapText value="Updates paused" x={14} y={309} color={palette.muted} />}
+      </>
+    );
+  }
+
+  return (
+    <div className="device-frame">
+      <svg className="lcd-bitmap" data-lcd-mode={mode} viewBox="0 0 240 320" role="img" aria-label={`LCD preview. ${description}`}>
+        <rect width={240} height={320} fill={palette.bg} />
+        {art}
+      </svg>
     </div>
   );
 }

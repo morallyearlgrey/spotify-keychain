@@ -391,6 +391,17 @@ const uint16_t BG=0x10C2, GREEN=0x6D51, WHITE=0xFFFF, MUTED=0xAD95;
 uint16_t displayBg=BG,displayAccent=0x1EE7,displayFg=WHITE,displayMuted=MUTED,textBg=BG;
 const int BL=43, BUTTON=5, BOOT_BUTTON=0;
 constexpr uint8_t PORTRAIT = 0, LANDSCAPE = 1;
+constexpr time_t EARLIEST_CLOCK = 1700000000;
+constexpr uint32_t CLOCK_RETRY_INITIAL_MS = 15000;
+constexpr uint32_t CLOCK_RETRY_MAX_MS = 60000;
+constexpr const char* CLOCK_SERVERS[] = {
+  "time.cloudflare.com", "pool.ntp.org", "time.google.com"
+};
+uint8_t clockServer = 0;
+uint32_t lastClockAttempt = 0, clockRetryDelay = CLOCK_RETRY_INITIAL_MS;
+bool clockReady = false;
+const char* connectionTitle = nullptr;
+const char* connectionDetail = nullptr;
 // Reuse one small sprite rather than buffering the whole LCD.
 GFXcanvas16 cassetteReel(60,60);
 uint16_t cassetteBg = 0xB678, cassetteFg = 0x29A5;
@@ -706,11 +717,24 @@ void wrappedTitle(String value,int x,int y,int width,int maxLines=3,int preferre
   line(part,x,y+row*(8*size+3),size,displayFg,columns);
  }
 }
-void notice(String title,String detail){
- if (!screenOn) return;
- if (lcd.getRotation() != PORTRAIT) lcd.setRotation(PORTRAIT);
- textBg=BG;lcd.fillScreen(BG);line("charmix.",16,18,3,GREEN);line(title,16,100,2,WHITE,17);
- lcd.setTextWrap(true);lcd.setTextSize(1);lcd.setTextColor(MUTED);lcd.setCursor(16,138);lcd.print(detail);
+void drawConnectionNotice() {
+  if (!screenOn || !connectionTitle) return;
+  if (lcd.getRotation() != PORTRAIT) lcd.setRotation(PORTRAIT);
+  textBg = BG;
+  lcd.fillScreen(BG);
+  line("charmix.", 16, 18, 3, GREEN);
+  line(connectionTitle, 16, 100, 2, WHITE, 18);
+  lcd.setTextWrap(true);
+  lcd.setTextSize(1);
+  lcd.setTextColor(MUTED);
+  lcd.setCursor(16, 142);
+  lcd.print(connectionDetail);
+}
+
+void notice(const char* title, const char* detail) {
+  connectionTitle = title;
+  connectionDetail = detail;
+  drawConnectionNotice();
 }
 bool jpegOutput(int16_t x,int16_t y,uint16_t w,uint16_t h,uint16_t* bitmap){
  if(y>=lcd.height())return false;lcd.drawRGBBitmap(x,y,bitmap,w,h);return true;
@@ -731,7 +755,10 @@ void progress(){
 }
 void headers(HTTPClient& http){http.addHeader("Authorization","Bearer "+deviceKey);}
 bool beginRequest(HTTPClient& http,WiFiClientSecure& client,String route){
- client.setCACert(ROOT_CA);client.setTimeout(5);http.setTimeout(6000);http.setConnectTimeout(5000);
+ client.setCACert(ROOT_CA);
+ client.setHandshakeTimeout(8);
+ http.setTimeout(6000);
+ http.setConnectTimeout(5000);
  return http.begin(client,backend+route);
 }
 bool drawAsset(const String* bytes,int x,int y,int maxWidth,int maxHeight){
@@ -814,6 +841,7 @@ bool renderFrame(JsonDocument& doc,const String* cover,const String* code,bool c
 void headers(HTTPClient& http);
 bool ensureNetwork();
 bool queueAck(int version){
+ if (WiFi.status() != WL_CONNECTED || time(nullptr) <= EARLIEST_CLOCK) return false;
  if(!ensureNetwork()||ackPendingVersion>=0||millis()-lastAckAttempt<2500)return false;
  NetworkCommand command={ACK_FRAME,version,false,false};
  if(xQueueSendToFront(networkCommands,&command,0)!=pdTRUE)return false;
@@ -823,8 +851,20 @@ void applyState(NetworkReply& reply){
  int status=reply.status;
  if(status!=200){
   pollDelay=reply.retryAfterMs?reply.retryAfterMs:min(60000UL,max(5000UL,pollDelay*2));
-  if(status==401){notice("Device key expired","Hold the screen or BOOT button for 4 seconds to enter a new key.");hasFrame=false;frameComplete=false;}
-  if(status!=401&&!hasFrame)notice("Website unavailable","Check the public HTTPS address and internet access. Hold button for setup.");
+  Serial.printf("[sync] Display request failed (%d).\n", status);
+  if (status == 401) {
+    hasFrame = false;
+    frameComplete = false;
+    notice("Device key expired", "Hold the screen or BOOT button for 4 seconds to enter a new key.");
+  } else if (!hasFrame) {
+    if (status < 0) {
+      notice("Can't reach site", "Check that your hotspot has internet access and that the saved website address is correct. Retrying automatically.");
+    } else if (status == 429 || status >= 500) {
+      notice("Site unavailable", "Charmix could not load the display right now. Retrying automatically.");
+    } else {
+      notice("Check site address", "Use your public HTTPS website address in setup. Hold the screen or BOOT button to check it.");
+    }
+  }
   return;
  }
  if(!reply.body||reply.body->length()>24000)return;
@@ -855,6 +895,8 @@ void applyState(NetworkReply& reply){
  if(screenOn&&redraw){
   frameComplete=renderFrame(doc,reply.cover,reply.code,reply.coverExpected,reply.codeExpected,reply.finished);
   frameVersion=version;lastAssetMask=mask;lastAssetsFinished=reply.finished;
+  connectionTitle = nullptr;
+  connectionDetail = nullptr;
  }
  if(screenOn&&hasFrame&&frameComplete&&version!=appliedVersion)queueAck(version);
 }
@@ -900,7 +942,7 @@ void networkWorker(void*){
    int status=-1;WiFiClientSecure client;HTTPClient http;
    if(beginRequest(http,client,"/api/device/ack")){
     headers(http);http.addHeader("Content-Type","application/json");
-    status=http.POST(String("{\"version\":")+command.version+",\"firmware\":\"charmix-1.3-landscape\"}");http.end();
+    status=http.POST(String("{\"version\":")+command.version+",\"firmware\":\"charmix-1.3.1-network\"}");http.end();
    }
    NetworkReply reply={ACK_FRAME,status,command.version,nullptr,nullptr,nullptr,true,false,false,false,0};
    xQueueSend(networkReplies,&reply,portMAX_DELAY);continue;
@@ -918,6 +960,10 @@ void networkWorker(void*){
   if(status!=200){sendStateReply(status,body,true,false,false,false,"","",retry);continue;}
   JsonDocument doc;if(deserializeJson(doc,body)){sendStateReply(502,"",true,false,false,false,"","");continue;}
   String mode=String(doc["mode"]|"");int version=doc["version"]|0;
+  if (mode != "now_playing" && mode != "cassette" && mode != "playlist" && mode != "jam") {
+    sendStateReply(502, "", true, false, false, false, "", "");
+    continue;
+  }
   String coverPath=mode=="playlist"?String(doc["playlist_artwork_path"]|""):mode=="now_playing"?String(doc["artwork_path"]|""):"";
   String codePath=mode=="playlist"?String(doc["spotify_code_path"]|""):"";
   bool coverExpected=coverPath.length(),codeExpected=codePath.length();
@@ -1003,36 +1049,110 @@ void buttons(){
  if(down&&!longHandled&&millis()-pressedAt>=4000){longHandled=true;if(!setupMode)startPortal();}
  if(!down&&wasPressed&&!longHandled&&millis()-pressedAt>=50&&!setupMode){
   screenOn=!screenOn;lcd.enableDisplay(screenOn);analogWrite(BL,screenOn?brightness:0);
-  if(screenOn){hasFrame=false;frameComplete=false;lastPoll=0;}
+  if (screenOn) {
+    hasFrame = false;
+    frameComplete = false;
+    lastPoll = 0;
+    drawConnectionNotice();
+  }
  }
  wasPressed=down;
 }
 void setup(){
+ Serial.begin(115200);
  pinMode(21,OUTPUT);digitalWrite(21,LOW);pinMode(BL,OUTPUT);analogWrite(BL,200);
  pinMode(BUTTON,INPUT_PULLUP);pinMode(BOOT_BUTTON,INPUT_PULLUP);
  SPI.begin(7,-1,9,2);lcd.init(240,320);lcd.setSPISpeed(4000000);lcd.setRotation(PORTRAIT);
  TJpgDec.setJpgScale(1);TJpgDec.setSwapBytes(false);TJpgDec.setCallback(jpegOutput);
  prefs.begin("pocket",true);ssid=prefs.getString("ssid","");password=prefs.getString("password","");backend=prefs.getString("backend","");deviceKey=prefs.getString("key","");prefs.end();
  if(!ssid.length()||!backend.length()||!deviceKey.length()){startPortal();return;}
- notice("Connecting…","Your keychain is joining its saved Wi-Fi. Hold the screen or BOOT button for 4 seconds to reopen setup.");
+ notice("Joining Wi-Fi", "Hold the screen or BOOT button for 4 seconds to reopen setup.");
  WiFi.mode(WIFI_STA);WiFi.setAutoReconnect(true);WiFi.begin(ssid.c_str(),password.c_str());
 }
-void loop(){
- buttons();
- receiveNetwork();
- if(setupMode){portal.handleClient();if(restartAt && (int32_t)(millis()-restartAt)>=0)ESP.restart();delay(2);return;}
- bool connected=WiFi.status()==WL_CONNECTED;
- if(connected&&!wasConnected){if(!hasFrame)notice("Wi-Fi connected","Synchronizing the clock, then connecting to your website. Hold button for setup.");configTime(0,0,"pool.ntp.org","time.cloudflare.com");lastPoll=0;}
- if(!connected){
-  if(wasConnected){notice("Wi-Fi disconnected","Reconnecting to your saved hotspot. Hold button for setup.");hasFrame=false;}
-  if(millis()-lastRetry>15000){lastRetry=millis();WiFi.reconnect();}
- }
- wasConnected=connected;
- if(connected&&time(nullptr)>1700000000&&(lastPoll==0||millis()-lastPoll>=pollDelay)){
-  lastPoll=millis();
-  pollState();
- }
- cassetteTick();
- if(millis()-lastTick>=200){lastTick=millis();progress();}
- delay(5);
+void startClockSync(uint32_t now) {
+  // Rotate the first server when restarting so a failing primary is not retried first.
+  configTime(0, 0, CLOCK_SERVERS[clockServer], CLOCK_SERVERS[(clockServer + 1) % 3],
+    CLOCK_SERVERS[(clockServer + 2) % 3]);
+  clockServer = (clockServer + 1) % 3;
+  lastClockAttempt = now;
+  Serial.println("[sync] Requesting network time.");
+}
+
+void updateConnection(uint32_t now) {
+  const bool connected = WiFi.status() == WL_CONNECTED;
+  const bool justConnected = connected && !wasConnected;
+  const bool justDisconnected = !connected && wasConnected;
+  wasConnected = connected;
+
+  if (!connected) {
+    if (justDisconnected) {
+      Serial.println("[sync] Wi-Fi disconnected.");
+      hasFrame = false;
+      frameComplete = false;
+      notice("Wi-Fi disconnected", "Reconnecting to your saved hotspot. Hold the screen or BOOT button for setup.");
+    }
+    if (now - lastRetry >= 15000) {
+      lastRetry = now;
+      WiFi.reconnect();
+    }
+    return;
+  }
+
+  if (justConnected) {
+    Serial.println("[sync] Wi-Fi connected.");
+    clockReady = false;
+    clockRetryDelay = CLOCK_RETRY_INITIAL_MS;
+    startClockSync(now);
+  }
+
+  // The real clock is required for certificate validity checks. Stay offline
+  // until network time arrives, and retry without blocking display controls.
+  if (time(nullptr) <= EARLIEST_CLOCK) {
+    if (justConnected || clockReady) {
+      if (clockReady) {
+        clockReady = false;
+        clockRetryDelay = CLOCK_RETRY_INITIAL_MS;
+        startClockSync(now);
+      }
+      if (!hasFrame) notice("Syncing clock", "Wi-Fi is connected. Waiting for network time before opening Charmix.");
+    }
+    if (now - lastClockAttempt >= clockRetryDelay) {
+      if (clockRetryDelay == CLOCK_RETRY_INITIAL_MS && !hasFrame) {
+        notice("Clock sync delayed", "Wi-Fi is connected. Check hotspot internet access or try another Wi-Fi network. Retrying automatically.");
+      }
+      clockRetryDelay = min(CLOCK_RETRY_MAX_MS, clockRetryDelay * 2);
+      startClockSync(now);
+    }
+    return;
+  }
+
+  if (!clockReady) {
+    clockReady = true;
+    lastPoll = 0;
+    Serial.println("[sync] Clock ready. Connecting to Charmix.");
+    if (!hasFrame) notice("Connecting site", "Wi-Fi and clock are ready. Opening Charmix to load your display.");
+  }
+  if (!statePollPending && (lastPoll == 0 || now - lastPoll >= pollDelay)) {
+    lastPoll = now;
+    pollState();
+  }
+}
+
+void loop() {
+  buttons();
+  receiveNetwork();
+  if (setupMode) {
+    portal.handleClient();
+    if (restartAt && (int32_t)(millis() - restartAt) >= 0) ESP.restart();
+    delay(2);
+    return;
+  }
+  const uint32_t now = millis();
+  updateConnection(now);
+  cassetteTick();
+  if (now - lastTick >= 200) {
+    lastTick = now;
+    progress();
+  }
+  delay(5);
 }

@@ -33,6 +33,14 @@ Onboard BOOT button can also reopen setup by holding it AFTER the sketch has sta
 6. Firmware saves settings in Preferences, connects to Wi-Fi, synchronizes its clock for TLS, and fetches /api/device/state.
 7. Short press toggles screen/backlight; ESP32 stays online. Hold screen button or onboard BOOT for 4 seconds to reopen setup. A missing hotspot preserves existing credentials and retries.
 
+## Connection messages
+
+- **Syncing clock** appears after the keychain joins Wi-Fi. It needs network time to verify Charmix's HTTPS certificate.
+- **Clock sync delayed** means time synchronization has taken more than 15 seconds. The keychain automatically retries with multiple time servers. Check that the hotspot has internet or try a different Wi-Fi network.
+- **Connecting site** means Wi-Fi and time are ready. The keychain is requesting your display from Charmix.
+- **Can't reach site** or **Site unavailable** indicates the website request failed. Check the hotspot and the saved public HTTPS address. **Device key expired** means Charmix received the request but the key must be updated.
+- Arduino Serial Monitor at 115200 baud shows connection stages and numeric request errors without credentials.
+
 ## TLS and rendering
 
 The sketch embeds ISRG Root X1, GTS Root R1 and GTS Root R4 from Node's trusted CA collection. It never calls setInsecure.

@@ -1,4 +1,4 @@
-// pocket. — XIAO ESP32-S3 + 240x320 ST7789 LCD
+// charmix. — XIAO ESP32-S3 + 240x320 ST7789 LCD
 // Install: Adafruit GFX Library, Adafruit ST7735 and ST7789 Library,
 // ArduinoJson (7.x), TJpg_Decoder. Select board XIAO_ESP32S3.
 // On first start, join the password-protected network shown on the LCD.
@@ -385,14 +385,18 @@ bool frameComplete=false,playbackStale=false,lastAssetsFinished=false;
 uint32_t progressBudget=45000;
 uint8_t lastAssetMask=0;
 String lastTrack="",lastMode="",lastTitle="";
-String lastBackground="",lastPrimary="",lastSecondary="",lastAssetPaths="",lastSongTitle="",lastArtist="";
+String lastCassettePalette="",lastPrimary="",lastSecondary="",lastAssetPaths="",lastSongTitle="",lastArtist="";
 uint32_t baseProgress=0,totalDuration=0;
 const uint16_t BG=0x10C2, GREEN=0x6D51, WHITE=0xFFFF, MUTED=0xAD95;
 uint16_t displayBg=BG,displayAccent=0x1EE7,displayFg=WHITE,displayMuted=MUTED,textBg=BG;
 const int BL=43, BUTTON=5, BOOT_BUTTON=0;
+constexpr uint8_t PORTRAIT = 0, LANDSCAPE = 1;
 // Reuse one small sprite rather than buffering the whole LCD.
 GFXcanvas16 cassetteReel(60,60);
-uint16_t cassetteBg=0xB678,cassetteFg=0x29A5;
+uint16_t cassetteBg = 0xB678, cassetteFg = 0x29A5;
+uint16_t cassettePanel, cassetteEdge, cassetteWindow, cassetteTape, cassetteRim, cassettePaperColor;
+int cassetteBarWidth = -1;
+uint32_t cassetteElapsedSecond = UINT32_MAX, cassetteLastDuration = 0;
 String cassetteLines[40],cassetteStatus="";
 int cassetteLineCount=0,cassettePage=-1;
 uint32_t cassetteStarted=0,cassetteAnimatedAt=0;
@@ -408,7 +412,7 @@ struct NetworkReply {
 QueueHandle_t networkCommands=nullptr,networkReplies=nullptr;
 TaskHandle_t networkTask=nullptr;
 bool statePollPending=false;
-const char FORM[] PROGMEM = R"HTML(<!doctype html><html lang="en"><meta name="viewport" content="width=device-width, initial-scale=1"><title>pocket. setup</title><style>body{font:16px system-ui;background:#e8f1ec;color:#243c2d;max-width:440px;margin:40px auto;padding:20px}h1{font-size:42px;letter-spacing:-2px}label{display:block;margin:20px 0 7px}input,button{box-sizing:border-box;width:100%;padding:14px;border:1px solid white;border-radius:12px;font:inherit}button{background:#264d35;color:white;margin-top:24px}p{line-height:1.6;font-size:14px}</style><h1>A small connection.</h1><p>Enter the hotspot your keychain should join, your private device key, and your public website address.</p><form action="/save" method="post"><label>Hotspot name</label><input name="ssid" maxlength="32" required><label>Hotspot password</label><input name="password" type="password" minlength="8" maxlength="63" required><label>Website address (HTTPS)</label><input name="backend" type="url" placeholder="https://your-project.vercel.app" maxlength="200" required><label>Device key</label><input name="key" type="password" minlength="64" maxlength="64" required><button>Save and connect</button></form><p>Your hotspot password stays on the ESP32. After saving, return to your usual network and enable your hotspot.</p></html>)HTML";
+const char FORM[] PROGMEM = R"HTML(<!doctype html><html lang="en"><meta name="viewport" content="width=device-width, initial-scale=1"><title>charmix. setup</title><style>body{font:16px system-ui;background:#e8f1ec;color:#243c2d;max-width:440px;margin:40px auto;padding:20px}h1{font-size:42px;letter-spacing:-2px}label{display:block;margin:20px 0 7px}input,button{box-sizing:border-box;width:100%;padding:14px;border:1px solid white;border-radius:12px;font:inherit}button{background:#264d35;color:white;margin-top:24px}p{line-height:1.6;font-size:14px}</style><h1>A small connection.</h1><p>Enter the hotspot your keychain should join, your private device key, and your public website address.</p><form action="/save" method="post"><label>Hotspot name</label><input name="ssid" maxlength="32" required><label>Hotspot password</label><input name="password" type="password" minlength="8" maxlength="63" required><label>Website address (HTTPS)</label><input name="backend" type="url" placeholder="https://your-project.vercel.app" maxlength="200" required><label>Device key</label><input name="key" type="password" minlength="64" maxlength="64" required><button>Save and connect</button></form><p>Your hotspot password stays on the ESP32. After saving, return to your usual network and enable your hotspot.</p></html>)HTML";
 
 String asciiText(String s){
  String out="";for(size_t i=0;i<s.length();i++){uint8_t c=s[i];if(c<128)out+=(char)c;else if((c&0xC0)!=0x80)out+='?';}return out;
@@ -418,111 +422,241 @@ void line(String value,int x,int y,int size=2,uint16_t color=WHITE,int maxChars=
  lcd.setTextWrap(false);lcd.setTextSize(size);lcd.setTextColor(color,textBg);lcd.setCursor(x,y);
  value=asciiText(value);if(value.length()>(size_t)maxChars)value=value.substring(0,maxChars-1)+".";lcd.print(value);
 }
-uint16_t cassetteColor(String hex){
- if(hex.length()!=7||hex[0]!='#')hex="#b8cfc0";
- for(int i=1;i<7;i++)if(!isxdigit((unsigned char)hex[i])){hex="#b8cfc0";break;}
- unsigned long rgb=strtoul(hex.c_str()+1,nullptr,16);
- int r=(rgb>>16)&255,g=(rgb>>8)&255,b=rgb&255;
- cassetteFg=(r*299+g*587+b*114>145000)?0x29A5:0xF79C;
- return ((r&248)<<8)|((g&252)<<3)|(b>>3);
+void cassetteSmall(const String& value, int x, int y, uint16_t color) {
+  lcd.setFont(nullptr);
+  lcd.setTextSize(1);
+  lcd.setTextWrap(false);
+  lcd.setTextColor(color);
+  lcd.setCursor(x, y);
+  lcd.print(value);
 }
-void cassetteSmall(String value,int x,int y,uint16_t color){
- lcd.setFont(nullptr);lcd.setTextSize(1);lcd.setTextWrap(false);
- lcd.setTextColor(color);lcd.setCursor(x,y);lcd.print(value);
-}
+
 String timeLabel(uint32_t ms);
-uint32_t currentProgress(){
- uint32_t elapsed=playing?min(millis()-progressAt,progressBudget):0;
- return min(totalDuration,baseProgress+elapsed);
+uint16_t displayColor(String value, const char* fallback);
+float displayLuminance(uint16_t color);
+
+uint32_t currentProgress() {
+  uint32_t elapsed = playing ? min(millis() - progressAt, progressBudget) : 0;
+  return min(totalDuration, baseProgress + elapsed);
 }
-void prepareCassetteLabel(String caption){
- caption=asciiText(caption);caption.replace('\n',' ');caption.replace('\r',' ');caption.replace('\t',' ');
- while(caption.indexOf("  ")>=0)caption.replace("  "," ");caption.trim();
- if(caption.length()>384)caption=caption.substring(0,384);
- for(size_t i=0;i<caption.length();i++)if(caption[i]<' '||caption[i]>'~')caption.setCharAt(i,'?');
- cassetteLineCount=0;int start=0;
- while(start<(int)caption.length()&&cassetteLineCount<40){
-  int end=start,width=0,space=-1;
-  while(end<(int)caption.length()){
-   int advance=pgm_read_byte(&PocketHand8ptGlyphs[caption[end]-32].xAdvance);
-   if(width+advance>176&&end>start)break;
-   width+=advance;if(caption[end]==' ')space=end;end++;
+
+uint16_t mixCassetteColor(uint16_t from, uint16_t to, int toPercent) {
+  int fromPercent = 100 - toPercent;
+  int red = (((from >> 11) & 31) * fromPercent + ((to >> 11) & 31) * toPercent) / 100;
+  int green = (((from >> 5) & 63) * fromPercent + ((to >> 5) & 63) * toPercent) / 100;
+  int blue = ((from & 31) * fromPercent + (to & 31) * toPercent) / 100;
+  return (red << 11) | (green << 5) | blue;
+}
+
+String cassettePaletteKey(JsonDocument& doc) {
+  if (String(doc["mode"] | "") != "cassette") return "";
+  JsonVariant playback = doc["playback"];
+  String key = playback["background_color"] | "";
+  for (int i = 0; i < 3; i++) {
+    key += '|';
+    key += playback["cassette_stripes"][i] | "";
   }
-  if(end<(int)caption.length()&&space>start)end=space;
-  cassetteLines[cassetteLineCount++]=caption.substring(start,end);
-  start=end;while(start<(int)caption.length()&&caption[start]==' ')start++;
- }
- if(!cassetteLineCount)cassetteLines[cassetteLineCount++]="Open Spotify and play a song";
- cassetteStarted=millis();cassettePage=-1;
+  return key;
 }
-void cassettePaper(){
- int pages=(cassetteLineCount+2)/3,page=((millis()-cassetteStarted)/4000)%max(1,pages);
- if(page==cassettePage)return;cassettePage=page;
- lcd.fillRoundRect(23,161,194,77,2,0xF77B);
- for(int y=184;y<=226;y+=21)lcd.drawFastHLine(31,y,178,0xC636);
- lcd.setFont(&PocketHand8pt);lcd.setTextSize(1);lcd.setTextColor(0x29A5);lcd.setTextWrap(false);
- for(int i=0;i<3&&page*3+i<cassetteLineCount;i++){
-  lcd.setCursor(33,182+i*21);lcd.print(cassetteLines[page*3+i]);
- }
- lcd.setFont(nullptr);
- if(pages>1)cassetteSmall(String(page+1)+"/"+String(pages),193,229,0x6BAC);
+
+void prepareCassetteLabel(String caption) {
+  caption = asciiText(caption);
+  caption.replace('\n', ' ');
+  caption.replace('\r', ' ');
+  caption.replace('\t', ' ');
+  while (caption.indexOf("  ") >= 0) caption.replace("  ", " ");
+  caption.trim();
+  if (caption.length() > 384) caption = caption.substring(0, 384);
+  for (size_t i = 0; i < caption.length(); i++) {
+    if (caption[i] < ' ' || caption[i] > '~') caption.setCharAt(i, '?');
+  }
+
+  cassetteLineCount = 0;
+  int start = 0;
+  while (start < (int)caption.length() && cassetteLineCount < 40) {
+    int end = start;
+    int width = 0;
+    int space = -1;
+    while (end < (int)caption.length()) {
+      int advance = pgm_read_byte(&PocketHand8ptGlyphs[caption[end] - 32].xAdvance);
+      if (width + advance > 248 && end > start) break;
+      width += advance;
+      if (caption[end] == ' ') space = end;
+      end++;
+    }
+    if (end < (int)caption.length() && space > start) end = space;
+    cassetteLines[cassetteLineCount++] = caption.substring(start, end);
+    start = end;
+    while (start < (int)caption.length() && caption[start] == ' ') start++;
+  }
+
+  if (!cassetteLineCount) cassetteLines[cassetteLineCount++] = "Open Spotify and play a song";
+  cassetteStarted = millis();
+  cassettePage = -1;
 }
-void cassetteWheel(int x,int radius){
- if(!cassetteReel.getBuffer())return;
- cassetteReel.fillScreen(0x1903);
- cassetteReel.fillCircle(30,30,radius,0x6A88);cassetteReel.drawCircle(30,30,radius,0x3145);
- cassetteReel.fillCircle(30,30,18,0xADB5);cassetteReel.fillCircle(30,30,16,0xEF3B);
- for(int i=0;i<6;i++){
-  float a=cassetteAngle+i*PI/3;
-  int x1=30+cosf(a)*6,y1=30+sinf(a)*6,x2=30+cosf(a)*15,y2=30+sinf(a)*15;
-  cassetteReel.drawLine(x1,y1,x2,y2,0x3227);
-  cassetteReel.drawLine(x1+1,y1,x2+1,y2,0x3227);
- }
- cassetteReel.fillCircle(30,30,6,0x3227);cassetteReel.fillCircle(30,30,2,0xE73B);
- lcd.drawRGBBitmap(x-30,86,cassetteReel.getBuffer(),60,60);
+
+void cassettePaper() {
+  int pages = (cassetteLineCount + 1) / 2;
+  int page = ((millis() - cassetteStarted) / 4000) % max(1, pages);
+  if (page == cassettePage) return;
+  cassettePage = page;
+
+  lcd.fillRoundRect(24, 119, 272, 62, 3, cassettePaperColor);
+  lcd.drawRoundRect(24, 119, 272, 62, 3, cassetteEdge);
+  for (int y = 145; y <= 166; y += 21) {
+    lcd.drawFastHLine(32, y, 256, mixCassetteColor(cassettePaperColor, cassetteEdge, 34));
+  }
+  lcd.setFont(&PocketHand8pt);
+  lcd.setTextSize(1);
+  lcd.setTextColor(0x2144);
+  lcd.setTextWrap(false);
+  for (int i = 0; i < 2 && page * 2 + i < cassetteLineCount; i++) {
+    lcd.setCursor(34, 143 + i * 21);
+    lcd.print(cassetteLines[page * 2 + i]);
+  }
+  lcd.setFont(nullptr);
+  if (pages > 1) {
+    String pagination = String(page + 1) + "/" + String(pages);
+    cassetteSmall(pagination, 289 - pagination.length() * 6, 171, 0x4A69);
+  }
 }
-void cassetteTick(bool force=false){
- if(!screenOn||lastMode!="cassette"||!hasFrame)return;
- uint32_t now=millis();if(!force&&now-cassetteAnimatedAt<125)return;
- uint32_t dt=cassetteAnimatedAt?now-cassetteAnimatedAt:125;if(dt>250)dt=250;
- cassetteAnimatedAt=now;
- bool fresh=now-lastGoodState<45000;
- if(playing&&fresh)cassetteAngle=fmodf(cassetteAngle+dt*(2*PI/2400),2*PI);
- if(force||(playing&&fresh)){
-  float ratio=totalDuration?(float)currentProgress()/totalDuration:0;
-  cassetteWheel(65,27-(int)(ratio*5));cassetteWheel(175,22+(int)(ratio*5));
- }
- cassettePaper();
- String status=!fresh?"OFFLINE":!lastTrack.length()?"READY WHEN YOU ARE":playing?"PLAYING":"PAUSED";
- if(force||status!=cassetteStatus){
-  cassetteStatus=status;lcd.fillRect(12,298,182,15,cassetteBg);cassetteSmall(status,13,300,cassetteFg);
- }
+
+void cassetteWheel(int x, int radius) {
+  if (!cassetteReel.getBuffer()) return;
+  cassetteReel.fillScreen(cassetteWindow);
+  cassetteReel.fillCircle(30, 30, radius, cassetteTape);
+  cassetteReel.drawCircle(30, 30, radius, cassetteRim);
+  cassetteReel.drawCircle(30, 30, radius - 3, cassetteRim);
+  cassetteReel.fillCircle(30, 30, 21, cassetteRim);
+  cassetteReel.fillCircle(30, 30, 17, cassettePaperColor);
+  cassetteReel.fillCircle(30, 30, 12, cassetteWindow);
+
+  for (int i = 0; i < 6; i++) {
+    float angle = cassetteAngle + i * PI / 3;
+    float dx = cosf(angle);
+    float dy = sinf(angle);
+    int x1 = roundf(30 + dx * 9 - dy * 2);
+    int y1 = roundf(30 + dy * 9 + dx * 2);
+    int x2 = roundf(30 + dx * 9 + dy * 2);
+    int y2 = roundf(30 + dy * 9 - dx * 2);
+    int x3 = roundf(30 + dx * 14 + dy * 2);
+    int y3 = roundf(30 + dy * 14 - dx * 2);
+    int x4 = roundf(30 + dx * 14 - dy * 2);
+    int y4 = roundf(30 + dy * 14 + dx * 2);
+    cassetteReel.fillTriangle(x1, y1, x2, y2, x3, y3, cassettePaperColor);
+    cassetteReel.fillTriangle(x1, y1, x3, y3, x4, y4, cassettePaperColor);
+  }
+  lcd.drawRGBBitmap(x - 30, 46, cassetteReel.getBuffer(), 60, 60);
 }
-void cassetteProgress(){
- lcd.fillRect(12,275,216,21,cassetteBg);
- lcd.drawFastHLine(14,279,212,0x8410);
- if(totalDuration)lcd.drawFastHLine(14,279,(uint64_t)currentProgress()*212/totalDuration,cassetteFg);
- cassetteSmall(timeLabel(currentProgress()),14,286,cassetteFg);
- cassetteSmall(timeLabel(totalDuration),197,286,cassetteFg);
+
+void cassetteTick(bool force = false) {
+  if (!screenOn || lastMode != "cassette" || !hasFrame) return;
+  uint32_t now = millis();
+  if (!force && now - cassetteAnimatedAt < 125) return;
+  uint32_t elapsed = cassetteAnimatedAt ? min(now - cassetteAnimatedAt, 250UL) : 0;
+  cassetteAnimatedAt = now;
+
+  bool fresh = now - lastGoodState < 45000;
+  bool spinning = playing && fresh;
+  if (spinning) cassetteAngle = fmodf(cassetteAngle + elapsed * (2 * PI / 2400), 2 * PI);
+  if (force || spinning) {
+    float ratio = totalDuration ? (float)currentProgress() / totalDuration : 0;
+    cassetteWheel(82, 28 - (int)(ratio * 5));
+    cassetteWheel(238, 23 + (int)(ratio * 5));
+  }
+  cassettePaper();
 }
-void renderCassette(JsonDocument& doc){
- cassetteBg=cassetteColor(doc["playback"]["background_color"]|"#b8cfc0");
- lcd.fillScreen(cassetteBg);cassetteSmall("Spotify / Cassette",13,16,cassetteFg);
- lcd.fillRoundRect(10,43,220,218,9,0x2145);lcd.drawRoundRect(10,43,220,218,9,0x10C2);
- lcd.fillRoundRect(17,50,206,204,5,0x31E6);lcd.drawRoundRect(17,50,206,204,5,0x6B8C);
- lcd.fillRect(22,59,196,19,0xE594);lcd.fillRect(22,73,196,5,0xD5CA);
- cassetteSmall("POCKET MIX",30,63,0x29A5);cassetteSmall("STEREO",177,63,0x29A5);
- lcd.fillRoundRect(23,85,194,64,11,0x1903);lcd.drawRoundRect(23,85,194,64,11,0x8CD1);
- lcd.fillRect(97,93,46,46,0x7C0E);lcd.fillRect(102,93,17,46,0xA532);lcd.fillRect(119,93,10,46,0xBDD5);
- lcd.fillTriangle(79,244,161,244,71,261,0x4AC9);lcd.fillTriangle(161,244,169,261,71,261,0x4AC9);
- lcd.drawLine(79,244,161,244,0x7C2F);lcd.drawLine(79,244,71,261,0x7C2F);lcd.drawLine(161,244,169,261,0x7C2F);
- lcd.fillCircle(82,253,3,0x1103);lcd.fillCircle(158,253,3,0x1103);
- for(int x=18;x<=222;x+=204)for(int y=51;y<=253;y+=202){
-  lcd.fillCircle(x,y,3,0xA574);lcd.drawFastHLine(x-1,y,3,0x3227);lcd.drawFastVLine(x,y-1,3,0x3227);
- }
- String title=doc["playback"]["title"].as<String>(),artist=doc["playback"]["artist"].as<String>();
- prepareCassetteLabel(title.length()?title+(artist.length()?" by "+artist:""):"Open Spotify and play a song");
- cassetteStatus="";cassetteSmall("SIDE A",198,300,cassetteFg);
+
+void cassetteProgress() {
+  constexpr int barWidth = 272;
+  uint32_t value = currentProgress();
+  int fillWidth = totalDuration ? (uint64_t)value * barWidth / totalDuration : 0;
+  if (fillWidth != cassetteBarWidth) {
+    lcd.fillRect(24, 194, barWidth, 4, cassetteEdge);
+    if (fillWidth) lcd.fillRect(24, 194, fillWidth, 4, cassetteFg);
+    cassetteBarWidth = fillWidth;
+  }
+
+  String status = "READY";
+  if (millis() - lastGoodState >= 45000) status = "OFFLINE";
+  else if (lastTrack.length()) status = playing ? "PLAYING" : "PAUSED";
+
+  if (value / 1000 == cassetteElapsedSecond && totalDuration == cassetteLastDuration && status == cassetteStatus) return;
+  cassetteElapsedSecond = value / 1000;
+  cassetteLastDuration = totalDuration;
+  cassetteStatus = status;
+  lcd.fillRect(24, 204, barWidth, 10, cassettePanel);
+  cassetteSmall(timeLabel(value), 24, 205, cassetteFg);
+  cassetteSmall(status, 160 - status.length() * 3, 205, cassetteFg);
+  String duration = timeLabel(totalDuration);
+  cassetteSmall(duration, 296 - duration.length() * 6, 205, cassetteFg);
+}
+
+void renderCassette(JsonDocument& doc) {
+  JsonVariant playback = doc["playback"];
+  cassetteBg = displayColor(playback["background_color"] | "", "#b8cfc0");
+  cassettePanel = mixCassetteColor(cassetteBg, 0x0000, 25);
+  cassetteFg = displayLuminance(cassettePanel) > 0.179f ? 0x0000 : WHITE;
+  cassetteEdge = mixCassetteColor(cassetteBg, 0x0000, 53);
+  cassetteWindow = mixCassetteColor(cassetteBg, 0x0000, 86);
+  cassetteTape = mixCassetteColor(cassetteBg, 0x5246, 61);
+  cassetteRim = mixCassetteColor(cassetteBg, 0xEF3B, 48);
+  cassettePaperColor = mixCassetteColor(cassetteBg, 0xFFDD, 82);
+
+  const char* fallbacks[] = {"#dfa05d", "#ac5045", "#658761"};
+  uint16_t stripeColors[3];
+  for (int i = 0; i < 3; i++) {
+    stripeColors[i] = displayColor(playback["cassette_stripes"][i] | "", fallbacks[i]);
+  }
+
+  // The entire landscape canvas is the cassette shell.
+  lcd.fillScreen(cassetteBg);
+  lcd.startWrite();
+  for (int y = 0; y < 240; y++) {
+    for (int stripe = 0; stripe < 3; stripe++) {
+      int x = 215 + (102 - y) / 2 + stripe * 15;
+      if (x < 320) lcd.writeFastHLine(x, y, min(15, 320 - x), stripeColors[stripe]);
+    }
+  }
+  lcd.endWrite();
+  lcd.drawRoundRect(2, 2, 316, 236, 9, cassetteEdge);
+  lcd.drawRoundRect(6, 6, 308, 228, 7, cassetteRim);
+  for (int y = 18; y <= 32; y += 4) {
+    lcd.drawFastHLine(29, y, 166, cassetteEdge);
+  }
+  for (int x : {13, 307}) {
+    for (int y : {13, 226}) {
+      lcd.fillCircle(x, y, 4, cassetteEdge);
+      lcd.drawCircle(x, y, 4, cassetteRim);
+      lcd.drawFastHLine(x - 2, y, 5, cassetteRim);
+      lcd.drawFastVLine(x, y - 2, 5, cassetteRim);
+    }
+  }
+
+  lcd.fillRoundRect(34, 42, 252, 68, 16, cassetteWindow);
+  lcd.drawRoundRect(34, 42, 252, 68, 16, cassetteEdge);
+  lcd.drawRoundRect(37, 45, 246, 62, 15, cassetteRim);
+  lcd.fillRoundRect(115, 54, 90, 44, 3, cassetteTape);
+  lcd.drawRoundRect(115, 54, 90, 44, 3, cassetteEdge);
+  for (int x = 120; x < 202; x += 3) {
+    lcd.drawFastVLine(x, 59, 34, cassetteEdge);
+  }
+  lcd.drawFastHLine(124, 76, 72, cassetteRim);
+
+  lcd.fillRoundRect(18, 187, 284, 31, 4, cassettePanel);
+  lcd.fillTriangle(84, 239, 96, 220, 224, 220, cassetteEdge);
+  lcd.fillTriangle(84, 239, 224, 220, 236, 239, cassetteEdge);
+  lcd.drawFastHLine(96, 220, 128, cassetteRim);
+  for (int x : {111, 139, 181, 209}) {
+    lcd.fillCircle(x, 231, 3, cassetteWindow);
+  }
+
+  String title = playback["title"] | "";
+  String artist = playback["artist"] | "";
+  prepareCassetteLabel(title.length() && artist.length() ? title + " by " + artist : title);
+  cassetteBarWidth = -1;
+  cassetteElapsedSecond = UINT32_MAX;
+  cassetteStatus = "";
 }
 uint16_t displayColor(String value,const char* fallback){
  if(value.length()!=7||value[0]!='#')value=fallback;
@@ -573,7 +707,9 @@ void wrappedTitle(String value,int x,int y,int width,int maxLines=3,int preferre
  }
 }
 void notice(String title,String detail){
- if(!screenOn)return;textBg=BG;lcd.fillScreen(BG);line("pocket.",16,18,3,GREEN);line(title,16,100,2,WHITE,17);
+ if (!screenOn) return;
+ if (lcd.getRotation() != PORTRAIT) lcd.setRotation(PORTRAIT);
+ textBg=BG;lcd.fillScreen(BG);line("charmix.",16,18,3,GREEN);line(title,16,100,2,WHITE,17);
  lcd.setTextWrap(true);lcd.setTextSize(1);lcd.setTextColor(MUTED);lcd.setCursor(16,138);lcd.print(detail);
 }
 bool jpegOutput(int16_t x,int16_t y,uint16_t w,uint16_t h,uint16_t* bitmap){
@@ -606,6 +742,8 @@ bool drawAsset(const String* bytes,int x,int y,int maxWidth,int maxHeight){
  return TJpgDec.drawJpg(x,y,data,bytes->length())==JDR_OK;
 }
 bool renderFrame(JsonDocument& doc,const String* cover,const String* code,bool coverExpected,bool codeExpected,bool assetsFinished){
+ uint8_t rotation = lastMode == "cassette" ? LANDSCAPE : PORTRAIT;
+ if (lcd.getRotation() != rotation) lcd.setRotation(rotation);
  if(lastMode=="cassette"){
   renderCassette(doc);hasFrame=true;cassetteTick(true);progress();return true;
  }
@@ -618,23 +756,40 @@ bool renderFrame(JsonDocument& doc,const String* cover,const String* code,bool c
    line(String(doc["message"]|"").length()?"Updates paused":doc["connected"].as<bool>()?"Nothing playing":"Connect Spotify",14,125,2,displayFg,18);
    line("Open Spotify and play a song.",14,160,1,displayMuted,35);
   }else{
-   lcd.drawRect(28,34,184,184,displayAccent);line("pocket.",70,112,2,displayFg);
+   lcd.drawRect(28,34,184,184,displayAccent);line("charmix.",70,112,2,displayFg);
    if(coverExpected&&!drawAsset(cover,28,34,184,184))complete=false;
    line(p["title"].as<String>(),14,232,2,displayFg,17);
    line(p["artist"].as<String>(),14,258,1,displayMuted,34);
   }
- }else if(lastMode=="playlist"){
-  wrappedTitle(doc["title"]|"add songs to your playlist!",12,7,216,3,1);
-  lcd.drawRect(28,48,184,184,displayAccent);
-  if(coverExpected){if(!drawAsset(cover,28,48,184,184)){line(assetsFinished?"Cover unavailable":"Loading playlist cover",47,134,1,displayMuted,28);complete=false;}}
-  else{line("Playlist cover",78,134,1,displayMuted,24);}
-  line("Scan in Spotify",12,244,1,displayMuted,35);
-  lcd.fillRect(2,256,236,62,displayAccent);lcd.fillRect(4,258,232,58,displayBg);
-  if(codeExpected){
-   if(!drawAsset(code,4,258,232,58)){line(assetsFinished?"Spotify Code unavailable":"Loading Spotify Code",12,280,1,displayFg,35);complete=false;}
-  }else{
-   line("Spotify Code unavailable",12,276,1,displayFg,35);
-   line("Update the playlist link online.",12,295,1,displayMuted,36);
+ } else if (lastMode == "playlist") {
+  constexpr int coverSize = 184;
+  constexpr int coverX = (240 - coverSize) / 2;
+  constexpr int coverY = 48;
+  constexpr int codeY = 256;
+
+  wrappedTitle(doc["title"] | "add songs to your playlist!", 12, 7, 216, 3, 1);
+  // The cover is a full, uncropped server-rendered square. Keep the frame outside it.
+  lcd.drawRect(coverX - 1, coverY - 1, coverSize + 2, coverSize + 2, displayAccent);
+  if (coverExpected) {
+    if (!drawAsset(cover, coverX, coverY, coverSize, coverSize)) {
+      line(assetsFinished ? "Cover unavailable" : "Loading playlist cover", 47, 134, 1, displayMuted, 28);
+      complete = false;
+    }
+  } else {
+    line("Playlist cover", 78, 134, 1, displayMuted, 24);
+  }
+  line("Scan in Spotify", 12, 239, 1, displayMuted, 35);
+  // The full-width band and the Code image share the selected primary color.
+  lcd.fillRect(0, 250, lcd.width(), lcd.height() - 250, displayBg);
+  lcd.drawFastHLine(0, 250, lcd.width(), displayAccent);
+  if (codeExpected) {
+    if (!drawAsset(code, 4, codeY, 232, 58)) {
+      line(assetsFinished ? "Spotify Code unavailable" : "Loading Spotify Code", 12, 280, 1, displayFg, 35);
+      complete = false;
+    }
+  } else {
+    line("Spotify Code unavailable", 12, 276, 1, displayFg, 35);
+    line("Update the playlist link online.", 12, 295, 1, displayMuted, 36);
   }
  }else{
   wrappedTitle(doc["title"]|"join your jam!",12,32,216,3,2);
@@ -678,11 +833,11 @@ void applyState(NetworkReply& reply){
  String mode=String(doc["mode"]|""),track=String(doc["playback"]["track_id"]|"");
  if(mode!="now_playing"&&mode!="cassette"&&mode!="playlist"&&mode!="jam")return;
  pollDelay=constrain(doc["poll_after_ms"]|2500UL,1000UL,120000UL);
- String background=String(doc["playback"]["background_color"]|"");
+ String palette = cassettePaletteKey(doc);
  String primary=doc["primary_color"]|"#101714",secondary=doc["secondary_color"]|"#1ed760";
  String song=String(doc["playback"]["title"]|""),artist=String(doc["playback"]["artist"]|"");
  String paths=String(doc["artwork_path"]|"")+"|"+String(doc["playlist_artwork_path"]|"")+"|"+String(doc["spotify_code_path"]|"")+"|"+String(doc["playback"]["artwork"]|"");
- bool changed=version!=frameVersion||track!=lastTrack||mode!=lastMode||String(doc["title"]|"")!=lastTitle||background!=lastBackground||primary!=lastPrimary||secondary!=lastSecondary||paths!=lastAssetPaths||song!=lastSongTitle||artist!=lastArtist;
+ bool changed=version!=frameVersion||track!=lastTrack||mode!=lastMode||String(doc["title"]|"")!=lastTitle||palette!=lastCassettePalette||primary!=lastPrimary||secondary!=lastSecondary||paths!=lastAssetPaths||song!=lastSongTitle||artist!=lastArtist;
  uint8_t mask=(reply.cover&&reply.cover->length()?1:0)|(reply.code&&reply.code->length()?2:0);
  bool redraw=!hasFrame||changed||(reply.assetsIncluded&&(mask!=lastAssetMask||(!frameComplete&&reply.finished!=lastAssetsFinished)));
  brightness=constrain(doc["brightness"]|200,0,255);if(screenOn)analogWrite(BL,brightness);
@@ -695,7 +850,7 @@ void applyState(NetworkReply& reply){
   uint32_t age=(uint32_t)max((int64_t)0,min((int64_t)45000,nowMs-fetched));
   baseProgress=min(totalDuration,baseProgress+age);progressBudget=45000-age;
  }
- lastTrack=track;lastMode=mode;lastTitle=String(doc["title"]|"");lastBackground=background;
+ lastTrack=track;lastMode=mode;lastTitle=String(doc["title"]|"");lastCassettePalette=palette;
  lastPrimary=primary;lastSecondary=secondary;lastAssetPaths=paths;lastSongTitle=song;lastArtist=artist;
  if(screenOn&&redraw){
   frameComplete=renderFrame(doc,reply.cover,reply.code,reply.coverExpected,reply.codeExpected,reply.finished);
@@ -745,7 +900,7 @@ void networkWorker(void*){
    int status=-1;WiFiClientSecure client;HTTPClient http;
    if(beginRequest(http,client,"/api/device/ack")){
     headers(http);http.addHeader("Content-Type","application/json");
-    status=http.POST(String("{\"version\":")+command.version+",\"firmware\":\"pocket-1.2-colors\"}");http.end();
+    status=http.POST(String("{\"version\":")+command.version+",\"firmware\":\"charmix-1.3-landscape\"}");http.end();
    }
    NetworkReply reply={ACK_FRAME,status,command.version,nullptr,nullptr,nullptr,true,false,false,false,0};
    xQueueSend(networkReplies,&reply,portMAX_DELAY);continue;
@@ -766,7 +921,7 @@ void networkWorker(void*){
   String coverPath=mode=="playlist"?String(doc["playlist_artwork_path"]|""):mode=="now_playing"?String(doc["artwork_path"]|""):"";
   String codePath=mode=="playlist"?String(doc["spotify_code_path"]|""):"";
   bool coverExpected=coverPath.length(),codeExpected=codePath.length();
-  String identity=String(version)+"|"+mode+"|"+String(doc["playback"]["track_id"]|"")+"|"+String(doc["title"]|"")+"|"+String(doc["playback"]["background_color"]|"")+"|"+String(doc["playback"]["title"]|"")+"|"+String(doc["playback"]["artist"]|"")+"|"+String(doc["playback"]["artwork"]|"");
+  String identity=String(version)+"|"+mode+"|"+String(doc["playback"]["track_id"]|"")+"|"+String(doc["title"]|"")+"|"+cassettePaletteKey(doc)+"|"+String(doc["playback"]["title"]|"")+"|"+String(doc["playback"]["artist"]|"")+"|"+String(doc["playback"]["artwork"]|"");
   bool include=command.renderAssets&&(command.forceAssets||identity!=lastFrameKey);
   if(!include){sendStateReply(200,body,true,false,coverExpected,codeExpected,"","");continue;}
   String nextCoverKey=coverPath+(mode=="playlist"?"|"+String(version):"|"+String(doc["playback"]["artwork"]|"")),nextCodeKey=codePath+"|"+String(version);
@@ -785,7 +940,7 @@ bool ensureNetwork(){
  if(networkTask)return true;
  networkCommands=xQueueCreate(3,sizeof(NetworkCommand));networkReplies=xQueueCreate(2,sizeof(NetworkReply));
  if(!networkCommands||!networkReplies){if(networkCommands)vQueueDelete(networkCommands);if(networkReplies)vQueueDelete(networkReplies);networkCommands=nullptr;networkReplies=nullptr;return false;}
- if(xTaskCreatePinnedToCore(networkWorker,"pocket-http",12288,nullptr,1,&networkTask,0)!=pdPASS){
+ if(xTaskCreatePinnedToCore(networkWorker,"charmix-http",12288,nullptr,1,&networkTask,0)!=pdPASS){
   vQueueDelete(networkCommands);vQueueDelete(networkReplies);networkCommands=nullptr;networkReplies=nullptr;networkTask=nullptr;return false;
  }
  return true;
@@ -812,6 +967,7 @@ void receiveNetwork(){
 }
 void startPortal(){
  setupMode=true;screenOn=true;textBg=BG;lcd.enableDisplay(true);analogWrite(BL,200);
+ if (lcd.getRotation() != PORTRAIT) lcd.setRotation(PORTRAIT);
  WiFi.disconnect();WiFi.mode(WIFI_AP);
  char suffix[7];snprintf(suffix,sizeof(suffix),"%06X",(uint32_t)(ESP.getEfuseMac()&0xFFFFFF));
  String apName="Keychain-Setup-"+String(suffix);
@@ -835,7 +991,7 @@ void startPortal(){
   restartAt=millis()+1500;
  });
  portal.begin();
- lcd.fillScreen(BG);line("pocket. setup",12,15,2,GREEN);
+ lcd.fillScreen(BG);line("charmix. setup",12,15,2,GREEN);
  line("Join this Wi-Fi:",12,63,1,MUTED,30);line(apName,12,85,1,WHITE,36);
  line("Password:",12,120,1,MUTED);line(secret,12,142,2,WHITE,18);
  line("Then open:",12,184,1,MUTED);line("192.168.4.1",12,207,2,WHITE);
@@ -854,7 +1010,7 @@ void buttons(){
 void setup(){
  pinMode(21,OUTPUT);digitalWrite(21,LOW);pinMode(BL,OUTPUT);analogWrite(BL,200);
  pinMode(BUTTON,INPUT_PULLUP);pinMode(BOOT_BUTTON,INPUT_PULLUP);
- SPI.begin(7,-1,9,2);lcd.init(240,320);lcd.setSPISpeed(4000000);lcd.setRotation(0);
+ SPI.begin(7,-1,9,2);lcd.init(240,320);lcd.setSPISpeed(4000000);lcd.setRotation(PORTRAIT);
  TJpgDec.setJpgScale(1);TJpgDec.setSwapBytes(false);TJpgDec.setCallback(jpegOutput);
  prefs.begin("pocket",true);ssid=prefs.getString("ssid","");password=prefs.getString("password","");backend=prefs.getString("backend","");deviceKey=prefs.getString("key","");prefs.end();
  if(!ssid.length()||!backend.length()||!deviceKey.length()){startPortal();return;}
@@ -880,4 +1036,3 @@ void loop(){
  if(millis()-lastTick>=200){lastTick=millis();progress();}
  delay(5);
 }
-

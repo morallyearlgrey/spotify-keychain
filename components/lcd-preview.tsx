@@ -6,8 +6,10 @@ import { Disc3, WifiOff } from "lucide-react";
 import { Mode, Playback } from "@/lib/types";
 import { clock, displayedProgress } from "@/lib/validation";
 import { contrastInk } from "@/lib/display-theme";
+import { playlistIdFromUrl } from "@/lib/playlist-assets";
 import { SpotifyIcon } from "./icons";
 import { CassettePreview } from "./cassette-preview";
+import "@/app/cassette-gallery.css";
 
 const SAMPLE: Playback = {
   track_id: "sample",
@@ -58,7 +60,15 @@ export function Qr({ value }: { value: string }) {
   );
 }
 
-function PlaylistCover({ artwork, title }: { artwork: string; title: string }) {
+function PlaylistCover({
+  artwork,
+  title,
+  hasPlaylist,
+}: {
+  artwork: string;
+  title: string;
+  hasPlaylist: boolean;
+}) {
   const [failed, setFailed] = useState(false);
   return artwork && !failed ? (
     <img
@@ -71,7 +81,7 @@ function PlaylistCover({ artwork, title }: { artwork: string; title: string }) {
     <div className="playlist-cover-empty">
       <Disc3 size={42} strokeWidth={1} />
       <span>
-        {artwork ? "Playlist cover unavailable" : "Add a playlist link"}
+        {hasPlaylist ? "Playlist cover unavailable" : "Add a playlist link"}
       </span>
     </div>
   );
@@ -126,15 +136,17 @@ export function LcdPreview({
   playlistId?: string;
   playlistArtwork?: string;
 }) {
+  const p = sample ? SAMPLE : playback;
+  const showLiveTime = mode === "cassette" || (mode === "now_playing" && p?.is_playing);
   const [now, setNow] = useState(0);
   useEffect(() => {
+    if (!showLiveTime) return;
     const id = setInterval(() => setNow(Date.now()), 200);
     return () => clearInterval(id);
-  }, []);
-  const p = sample ? SAMPLE : playback;
+  }, [showLiveTime]);
   if (mode === "cassette")
     return (
-      <div className="device-frame">
+      <div className="device-frame cassette-device-frame">
         <CassettePreview
           key={`${p?.track_id}:${p?.title}:${p?.artist}`}
           playback={p}
@@ -163,7 +175,9 @@ export function LcdPreview({
     spotifyName === "Your" || !spotifyName
       ? "your jam!"
       : spotifyName + "'s jam!";
-  const canonicalId = /^[a-zA-Z0-9]{22}$/.test(playlistId) ? playlistId : "";
+  const canonicalId = /^[a-zA-Z0-9]{22}$/.test(playlistId)
+    ? playlistId
+    : playlistIdFromUrl(link) || "";
   if (mode === "playlist")
     return (
       <div className="device-frame">
@@ -176,8 +190,10 @@ export function LcdPreview({
               key={playlistArtwork}
               artwork={playlistArtwork}
               title={playlistName}
+              hasPlaylist={Boolean(canonicalId || link)}
             />
           </div>
+          {canonicalId && <span className="playlist-scan-label">Scan in Spotify</span>}
           <div
             className="playlist-code-strip"
             style={{ backgroundColor: primary }}

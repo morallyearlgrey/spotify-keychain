@@ -1,4 +1,4 @@
-# pocket.
+# charmix.
 
 A responsive Next.js controller and Arduino firmware for a single Spotify LCD keychain.
 
@@ -25,7 +25,7 @@ Next.js instructions live in AGENTS.md and node_modules/next/dist/docs. If restr
 
 ## Supabase
 
-All four migrations in supabase/migrations have been applied to the configured project.
+The migrations in supabase/migrations have been applied to the configured project.
 To provision another project, run npm run db:migrate using that project's POSTGRES_URL.
 The migration runner records applied files in pocket_private.migrations.
 All public application tables use RLS. Spotify/device credentials have no anon/authenticated read policies.
@@ -88,7 +88,7 @@ Replacing the key invalidates the previous key. No fleet management or Bluetooth
 - Jam invitations are pasted manually. There is no active-Jam discovery/verification through the public Web API.
 - Playlist metadata lookup supports full open.spotify.com links and validated spotify.link redirects. If Spotify cannot provide metadata, enter a title manually; the cover shows an unavailable state. Never remove invite query parameters.
 - Jam invitations are direct QR payloads with a white scanning quiet zone and a secondary-color frame. Playlist displays use a genuine Spotify-generated Code below the cover, on the primary-color background. Codes open the playlist in Spotify; use the separately preserved collaborator invitation on the website to grant editing rights.
-- Primary and secondary colors can be saved independently for Now playing, Playlist and Jam from Account settings. The cassette mode retains its existing album-derived palette. Upload the updated Arduino sketch before expecting these changes on the physical LCD.
+- Set primary and secondary colors for Now playing, Playlist and Jam in Account. Cassette rotates the LCD to landscape and uses the cover artwork to color the shell and three stripes. Upload the updated Arduino sketch for the physical LCD changes.
 - Sign out closes the browser session. Disconnect Spotify deletes stored authorization, snapshot and invite links and stops subsequent Spotify fetches.
 - The home stays public and never skips itself. Guests see Home, sign-in and account creation; /displays, /keychain and /account are checked on the server.
 - Get started separates the cassette before navigation. Drag rotates the model; clicking the cassette or its keyboard control toggles spinning. Reduced-motion preferences skip the transition.

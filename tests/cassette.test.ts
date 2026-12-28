@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { settingsSchema } from "../lib/validation";
 import { isPlaybackMode } from "../lib/types";
-import { CASSETTE_FALLBACK_COLOR, cassetteBackground, cassetteInk, cassetteLabel, coverColor, labelLines } from "../lib/cassette";
+import { CASSETTE_FALLBACK_COLOR, cassetteBackground, cassetteInk, cassetteLabel, coverColor, labelLines, paletteFromCover } from "../lib/cassette";
 
 test("cassette can be saved without an invitation and is a playback mode", () => {
   const settings = { mode: "cassette", playlist_url: "", playlist_title: "", jam_url: "", brightness: 200 };
@@ -46,4 +46,21 @@ test("web label wrapping fits the actual embedded LCD font's glyph advances", ()
     for (const line of labelLines(value)) {
       assert.ok([...line].reduce((n, c) => n + advances[c.charCodeAt(0) - 32], 0) <= 176);
     }
+});
+
+
+test("cassette picks separate cover colors for stripes and supplies tones for monochrome artwork", () => {
+  const sample = (...bands: number[][]) => Uint8Array.from(
+    bands.flatMap((band) => Array.from({ length: 80 }, () => band).flat()),
+  );
+  const cover = sample([216, 77, 49], [58, 126, 105], [44, 81, 163]);
+  const palette = paletteFromCover(cover);
+  assert.ok(palette);
+  assert.deepEqual(new Set(palette.cassette_stripes), new Set(["#d84d31", "#3a7e69", "#2c51a3"]));
+  for (const shade of [0, 255]) {
+    const solid = paletteFromCover(sample([shade, shade, shade]));
+    assert.ok(solid);
+    assert.equal(new Set(solid.cassette_stripes).size, 3);
+    assert.equal(solid.background_color, coverColor(shade, shade, shade));
+  }
 });

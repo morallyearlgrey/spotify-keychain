@@ -2,9 +2,9 @@ import Link from "next/link";
 export default function Page() {
   return (
     <section className="narrow-page prose">
-      <h1>Your music. Your data.</h1>
+      <h1 className="page-title">Privacy</h1>
       <p>
-        pocket stores your application name, Spotify identity, selected display
+        Charmix stores your application name, Spotify identity, selected display
         settings, saved invitations, and the latest playback snapshot so your
         keychain can update while the browser is closed.
       </p>

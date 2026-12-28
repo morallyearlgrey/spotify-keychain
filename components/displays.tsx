@@ -13,35 +13,30 @@ const modes: {
   name: string;
   description: string;
   color: string;
-  format: string;
 }[] = [
   {
     id: "now_playing",
     name: "Now playing",
-    description: "Artwork, artist & a little moment in time.",
+    description: "Album cover, track details, and playback progress.",
     color: "#dfa05d",
-    format: "LIVE PLAYER",
   },
   {
     id: "cassette",
     name: "Cassette mix",
-    description: "Your song, on a little mixtape.",
+    description: "Turn your keychain sideways to see a full cassette with colors from the album cover.",
     color: "#34332f",
-    format: "A LITTLE MIXTAPE",
   },
   {
     id: "playlist",
     name: "Shared playlist",
-    description: "Pass around the soundtrack.",
+    description: "Show a playlist cover and a Spotify Code people can scan.",
     color: "#658761",
-    format: "COLLABORATIVE PLAYLIST",
   },
   {
     id: "jam",
     name: "Join a Jam",
-    description: "Good company. Great music.",
+    description: "Share a QR code for your current Spotify Jam.",
     color: "#ac5045",
-    format: "JAM INVITATION",
   },
 ];
 
@@ -64,7 +59,6 @@ function ShelfCassette() {
       <span className="cassette-screw screw-c" />
       <span className="cassette-screw screw-d" />
       <div className="cassette-label-paper">
-        <span className="cassette-brand">pocket.</span>
         <div className="cassette-color-stripes">
           <i />
           <i />
@@ -76,7 +70,6 @@ function ShelfCassette() {
         <div className="cassette-tape-window" />
         <TapeReel />
       </div>
-      <span className="cassette-side-label">SIDE A · STEREO</span>
     </div>
   );
 }
@@ -98,7 +91,7 @@ export function Displays() {
     setMessage("");
     try {
       await save({ ...state.settings, mode: selected });
-      setMessage("Saved—waiting for your keychain to sync.");
+      setMessage("Saved. Waiting for your keychain to sync.");
     } catch (error) {
       setMessage(
         error instanceof Error
@@ -110,36 +103,28 @@ export function Displays() {
     }
   }
   return (
-    <section className="display-page">
-      <div className="page-heading">
-        <h1>Pick your display.</h1>
-        <p>Pick a tape. Make it yours.</p>
-      </div>
-      <div
-        className={
-          "display-workspace " + (opened ? "shelf-open" : "shelf-closed")
-        }
-      >
-        <div className="tape-library" aria-label="Display options">
-          {modes.map((mode, i) => (
+    <section className="display-page tape-gallery">
+      <header className="page-heading">
+        <h1 className="page-title">Displays</h1>
+        <p>Choose a tape to preview it on your keychain.</p>
+      </header>
+      <div className={"tape-gallery-workspace" + (opened ? " has-open-tape" : "")}>
+        <div className="tape-stack" aria-label="Display options" role="group">
+          {modes.map((mode) => (
             <button
+              type="button"
               key={mode.id}
-              className={
-                "tape-spine " + (choice === mode.id ? "is-pulled" : "")
-              }
+              className="tape-case-spine"
+              data-display={mode.id}
               onClick={() => {
                 setChoice(mode.id);
                 setMessage("");
               }}
-              style={{ "--tape-color": mode.color } as CSSProperties}
               aria-expanded={choice === mode.id}
-              aria-controls="opened-tape"
+              aria-controls={choice === mode.id ? "opened-tape" : undefined}
               aria-label={"Open " + mode.name}
             >
-              <span className="spine-number">0{i + 1}</span>
-              <span className="spine-name">{mode.name}</span>
-              <span className="spine-stripes" />
-              <span className="spine-foot">pocket.</span>
+              <span className="tape-case-label">{mode.name}</span>
             </button>
           ))}
         </div>
@@ -147,7 +132,7 @@ export function Displays() {
           <>
             <div
               id="opened-tape"
-              className="opened-tape"
+              className="opened-tape gallery-opened-tape"
               key={selected}
               style={{ "--tape-color": current.color } as CSSProperties}
             >
@@ -168,19 +153,16 @@ export function Displays() {
                       title={state.settings.playlist_title}
                       spotifyName={state.profile?.spotify_name || "Your"}
                       colors={getDisplayColors(state.settings, selected)}
+                      stale={Boolean(state.playback_error)}
                       playlistId={state.settings.playlist_id || ""}
                       playlistArtwork={
                         state.settings.playlist_artwork_url || ""
                       }
                     />
                     <span className="polaroid-caption">
-                      {selected === "now_playing"
-                        ? "your little now playing"
-                        : selected === "cassette"
-                          ? "a little mixtape"
-                          : selected === "playlist"
-                            ? "our shared soundtrack"
-                            : "come on over"}
+                      {!state.playback && isPlaybackMode(selected)
+                        ? "Sample LCD preview"
+                        : "LCD preview"}
                     </span>
                   </div>
                 </div>
@@ -189,11 +171,11 @@ export function Displays() {
                 <ShelfCassette />
               </div>
             </div>
-            <div className="tape-details" key={selected + "-details"}>
+            <div className="gallery-tape-details" key={selected + "-details"}>
               <h2>{current.name}</h2>
               <p>{current.description}</p>
-              <span className="tape-format">{current.format}</span>
               <button
+                type="button"
                 className="button primary"
                 disabled={busy || loading}
                 onClick={apply}
@@ -208,6 +190,7 @@ export function Displays() {
                     : "")}
               </p>
               <button
+                type="button"
                 className="text-button"
                 onClick={() => {
                   setChoice(null);
@@ -218,34 +201,7 @@ export function Displays() {
               </button>
             </div>
           </>
-        ) : (
-          <div className="shelf-instruction">
-            <span className="hand-drawn-arrow" aria-hidden="true">
-              ↙
-            </span>
-            <p>
-              Your next little
-              <br />
-              soundtrack lives here.
-            </p>
-            <span>CHOOSE A TAPE TO OPEN IT</span>
-          </div>
-        )}
-        <div className="wooden-shelf" aria-hidden="true" />
-      </div>
-      <div className="shelf-footer">
-        <span>PULL A TAPE FROM THE SHELF</span>
-        {opened && (
-          <span>
-            {!state.playback && isPlaybackMode(selected)
-              ? "SAMPLE LCD PREVIEW"
-              : isPlaybackMode(selected)
-                ? "YOUR LCD PREVIEW"
-                : selected === "playlist"
-                  ? "SCAN THE CODE INSIDE SPOTIFY"
-                  : "SCAN YOUR INVITATION TO TEST"}
-          </span>
-        )}
+        ) : null}
       </div>
     </section>
   );
@@ -347,7 +303,7 @@ export function DisplayForm({ mode }: { mode: "playlist" | "jam" }) {
         playlist_title: isPlaylist ? title : state.settings.playlist_title,
         jam_url: isPlaylist ? state.settings.jam_url : link,
       });
-      setMessage("Saved—waiting for keychain.");
+      setMessage("Saved. Waiting for your keychain to sync.");
       setSaved(true);
     } catch (e) {
       setMessage((e as Error).message);
@@ -362,18 +318,12 @@ export function DisplayForm({ mode }: { mode: "playlist" | "jam" }) {
         All displays
       </Link>
       <div className="page-heading">
-        <h1>
-          {isPlaylist ? "A playlist, together." : "Good company. Great music."}
+        <h1 className="page-title">
+          {isPlaylist ? "Shared playlist" : "Jam invitation"}
         </h1>
-        <p>
-          {isPlaylist
-            ? "An invitation to add to the soundtrack."
-            : "Bring your current Jam along."}
-        </p>
       </div>
       <div className="editor-grid">
         <form className="glass form-panel" onSubmit={submit}>
-          <h2>{isPlaylist ? "Playlist invitation" : "Jam invitation"}</h2>
           <p className="muted">
             {isPlaylist
               ? "In Spotify, open your playlist → Invite collaborators → Copy link."
@@ -423,8 +373,7 @@ export function DisplayForm({ mode }: { mode: "playlist" | "jam" }) {
           )}
           {!isPlaylist && (
             <p className="field-help">
-              Your app creates the QR, not the Jam. Replace the invitation when
-              you start a new session.
+              Replace the invitation when you start a new Spotify Jam.
             </p>
           )}
           <button className="button primary full" disabled={busy}>

@@ -2,7 +2,7 @@ import "server-only";
 import { admin, HttpError } from "./supabase";
 import { seal, unseal } from "./secrets";
 import type { Playback } from "../types";
-import { artworkColor } from "./artwork-color";
+import { artworkPalette } from "./artwork-color";
 import { CASSETTE_FALLBACK_COLOR } from "../cassette";
 import { after } from "next/server";
 import { playbackCacheMs } from "../playback-timing";
@@ -164,28 +164,32 @@ export async function playback(userId: string): Promise<Playback | null> {
         fetched_at: Date.now(),
       };
     if (result) {
-      result.background_color =
-        result.artwork === cached?.payload?.artwork && cached?.payload?.background_color && cached.payload.background_color !== CASSETTE_FALLBACK_COLOR
-          ? cached.payload.background_color
-          : CASSETTE_FALLBACK_COLOR;
+      const previous = cached?.payload as Playback | null | undefined;
+      if (result.artwork && result.artwork === previous?.artwork) {
+        result.background_color = previous.background_color;
+        result.cassette_stripes = previous.cassette_stripes;
+      }
+      result.background_color ??= CASSETTE_FALLBACK_COLOR;
     }
     await db
       .from("playback_snapshots")
       .update({ payload: result, fetched_at: new Date().toISOString() })
       .eq("user_id", userId);
-    if (result?.artwork && result.background_color === CASSETTE_FALLBACK_COLOR) {
-      const snapshot = result;
+    if (result?.artwork && !result.cassette_stripes) {
+      const { artwork, track_id } = result;
       after(async () => {
         try {
-          const color = await artworkColor(snapshot.artwork);
-          await admin().rpc("set_playback_artwork_color", {
+          const palette = await artworkPalette(artwork);
+          if (!palette) return;
+          await admin().rpc("set_playback_artwork_palette", {
             p_user_id: userId,
-            p_track_id: snapshot.track_id,
-            p_artwork: snapshot.artwork,
-            p_color: color,
+            p_track_id: track_id,
+            p_artwork: artwork,
+            p_background: palette.background_color,
+            p_stripes: palette.cassette_stripes,
           });
         } catch {
-          // Keep the existing cassette fallback; metadata updates stay usable.
+          // Playback can continue with the built-in cassette colors.
         }
       });
     }

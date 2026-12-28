@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { CassettePlaceholder } from "./cassette-placeholder";
 
 type Props = {
   spinning: boolean;
@@ -109,7 +110,7 @@ function labelTexture(side: "A" | "B") {
   });
   context.fillStyle = "#191919";
   context.font = "bold 82px Georgia, serif";
-  context.fillText("pocket.", 50, 115);
+  context.fillText("charmix", 50, 115);
   context.font = "bold 30px 'Courier New', monospace";
   context.textAlign = "right";
   context.fillText(`SIDE ${side}`, 972, 100);
@@ -121,7 +122,6 @@ function labelTexture(side: "A" | "B") {
   context.strokeStyle = "#292620";
   context.stroke();
   context.font = "18px 'Courier New', monospace";
-  context.fillText("YOUR EVERYDAY MIX", 52, 514);
   context.textAlign = "right";
   context.fillText("C—60  /  STEREO", 974, 514);
   if (side === "A") {
@@ -147,10 +147,6 @@ function labelTexture(side: "A" | "B") {
       context.lineTo(969, y);
       context.stroke();
     }
-    context.fillStyle = "#4e493e";
-    context.textAlign = "left";
-    context.font = "italic 28px Georgia, serif";
-    context.fillText("A little music. A little closer.", 58, 226);
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -593,20 +589,10 @@ export function CassetteScene({
       className="vintage-cassette-scene"
       data-exploded={exploded}
       role="img"
-      aria-label="Interactive three-dimensional pocket cassette. Drag to turn it; use the spin control below to start or stop it."
+      aria-label="Interactive three-dimensional Charmix cassette. Drag to turn it; use the spin control below to start or stop it."
     >
       <div ref={mount} className="vintage-cassette-canvas" />
-      {supported !== true && (
-        <div className="vintage-cassette-fallback" aria-hidden="true">
-          <div className="vintage-cassette-fallback__label">
-            <b>pocket.</b>
-            <span>SIDE A</span>
-            <div className="vintage-cassette-fallback__stripes" />
-            <i />
-            <i />
-          </div>
-        </div>
-      )}
+      {supported !== true && <CassettePlaceholder />}
     </div>
   );
 }

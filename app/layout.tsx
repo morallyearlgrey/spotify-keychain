@@ -1,9 +1,10 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { AppProvider } from "@/components/app-provider";
 import { Shell } from "@/components/shell";
 import "./globals.css";
 import "./vintage-home.css";
 import "./vintage-account.css";
+import "./charmix.css";
 import localFont from "next/font/local";
 const geist = localFont({
   src: "../node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2",
@@ -12,10 +13,15 @@ const geist = localFont({
   weight: "100 900",
 });
 export const metadata: Metadata = {
-  title: "pocket. — Your music, on the flip side",
+  title: "Charmix",
   description:
-    "Your music, your shared playlist, your Jam. A little closer on your personal keychain.",
+    "Choose what your Spotify keychain displays and share playlists and Jams from its screen.",
 };
+export const viewport: Viewport = {
+  viewportFit: "cover",
+  themeColor: "#f2eadb",
+};
+
 export default function RootLayout({
   children,
 }: {

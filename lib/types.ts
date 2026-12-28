@@ -30,6 +30,7 @@ export type Playback = {
   album: string;
   artwork: string | null;
   background_color?: string;
+  cassette_stripes?: [string, string, string];
   spotify_url: string;
   progress_ms: number;
   duration_ms: number;

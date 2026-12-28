@@ -2,9 +2,10 @@
 
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { ArrowDown, ArrowRight } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "./app-provider";
+import { CassettePlaceholder } from "./cassette-placeholder";
 
 const CassetteScene = dynamic(
   () => import("./cassette-scene").then((module) => module.CassetteScene),
@@ -13,23 +14,26 @@ const CassetteScene = dynamic(
     loading: () => (
       <div
         className="vintage-cassette-loading"
-        aria-label="Opening the cassette preview"
-      />
+        role="img"
+        aria-label="Charmix cassette"
+      >
+        <CassettePlaceholder />
+      </div>
     ),
   },
 );
 
 export function Home() {
   const router = useRouter();
-  const { state } = useApp();
+  const { state, loading } = useApp();
   const [spinning, setSpinning] = useState(false);
   const [exploded, setExploded] = useState(false);
   const [supported, setSupported] = useState<boolean | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const destination = state.profile ? "/displays" : "/start";
   useEffect(() => {
-    router.prefetch(destination);
-  }, [destination, router]);
+    if (!loading) router.prefetch(destination);
+  }, [destination, loading, router]);
   useEffect(
     () => () => {
       if (timer.current) clearTimeout(timer.current);
@@ -37,7 +41,7 @@ export function Home() {
     [],
   );
   function enter() {
-    if (exploded) return;
+    if (exploded || loading) return;
     setSpinning(false);
     setExploded(true);
     const reducedMotion = window.matchMedia(
@@ -49,21 +53,22 @@ export function Home() {
     );
   }
   return (
-    <section className="vintage-home" aria-label="Welcome to pocket">
+    <section className="vintage-home" aria-labelledby="home-title">
       <div className="vintage-home__hero">
         <div className="vintage-home__intro">
-          <h1>
-            <span>Your music.</span>
-            <span>On the flip side.</span>
-          </h1>
-          <p>A little player for the music you take with you.</p>
+          <h1 id="home-title" className="page-title">Charmix</h1>
+          <p>See what’s playing and share playlists or Jams from your keychain.</p>
           <button
             className="vintage-home__start"
             onClick={enter}
-            disabled={exploded}
-            aria-busy={exploded}
+            disabled={exploded || loading}
+            aria-busy={exploded || loading}
           >
-            <span>{exploded ? "Opening…" : "Get started"}</span>
+            <span>
+              {exploded || loading
+                ? "Opening…"
+                : state.profile ? "Go to displays" : "Get started"}
+            </span>
             <ArrowRight size={27} strokeWidth={1.6} />
           </button>
         </div>
@@ -76,32 +81,23 @@ export function Home() {
           />
           <div className="vintage-home__caption">
             {supported === false ? (
-              <span>3D PREVIEW UNAVAILABLE</span>
+              <span>3D preview unavailable</span>
             ) : (
               <>
-                <span>DRAG TO TURN</span>
+                <span>Drag to turn</span>
                 <span aria-hidden="true"> · </span>
                 <button
                   onClick={() => setSpinning((value) => !value)}
                   disabled={exploded}
                   aria-pressed={spinning}
                 >
-                  {spinning ? "CLICK TO STOP" : "CLICK TO SPIN"}
+                  {spinning ? "Stop spinning" : "Spin cassette"}
                 </button>
               </>
             )}
           </div>
         </div>
       </div>
-      <button
-        className="vintage-home__bottom-start"
-        onClick={enter}
-        disabled={exploded}
-        aria-label="Get started with pocket"
-      >
-        <span>GET STARTED</span>
-        <ArrowDown size={24} strokeWidth={1.4} />
-      </button>
     </section>
   );
 }

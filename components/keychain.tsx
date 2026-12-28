@@ -6,6 +6,7 @@ import {
   Check,
   Copy,
   KeyRound,
+  ListMusic,
   Wifi,
   Cpu,
   RefreshCw,
@@ -33,6 +34,7 @@ export function Keychain() {
     try {
       const d = await post("/api/device/register");
       setCredential(d.credential);
+      setCopied(false);
       setReset(false);
       setMessage("Save this device key now. It is only shown once.");
       await reload();
@@ -51,84 +53,74 @@ export function Keychain() {
     }
   }
   return (
-    <section className="content-page">
-      <div className="page-heading">
-        <h1>A small connection.</h1>
-        <p>Your music, one little screen away.</p>
-      </div>
-      <div className="setup-layout">
-        <div className="glass setup-panel">
-          <div className="device-status">
-            <span className={"status-dot " + (online ? "online" : "")} />
-            <strong>
-              {online
-                ? "Keychain online"
-                : state.device
-                  ? "Waiting for your keychain"
-                  : "Let’s meet your keychain"}
-            </strong>
-            <button
-              className="text-button"
-              onClick={reload}
-              aria-label="Refresh device status"
-            >
-              <RefreshCw size={16} />
-            </button>
-          </div>
-          <p className="muted">
-            {state.device?.last_seen
-              ? "Last seen " + new Date(state.device.last_seen).toLocaleString()
-              : "Connect your XIAO ESP32-S3 to get started."}
-          </p>
-          <div className="version-row">
-            <span>Display settings</span>
-            <strong>
-              {state.device?.applied_version === state.settings.version
-                ? "Applied"
-                : state.settings.version
-                  ? "Waiting to sync"
-                  : "Not configured"}
-            </strong>
-          </div>
-          <p className="fine-print">
-            A setting is marked applied only after the keychain confirms it has
-            drawn the display.
-          </p>
+    <section className="content-page keychain-page" aria-labelledby="keychain-title">
+      <header className="page-heading">
+        <h1 className="page-title" id="keychain-title">Keychain</h1>
+        <p>Set up your keychain and check its connection.</p>
+      </header>
+      <section className="keychain-sleeve" aria-label="Device status">
+        <div className="device-status">
+          <span className={"status-dot " + (online ? "online" : "")} aria-hidden="true" />
+          <strong>
+            {online
+              ? "Keychain online"
+              : state.device
+                ? "Waiting for your keychain"
+                : "Keychain not linked"}
+          </strong>
+          <button
+            className="text-button"
+            onClick={reload}
+            aria-label="Refresh device status"
+          >
+            <RefreshCw size={17} aria-hidden="true" />
+          </button>
         </div>
-        <div className="setup-steps">
-          <section className="glass step-panel">
-            <span className="step-number">01</span>
-            <div>
-              <h2>
-                <Cpu size={21} />
-                Upload the firmware
-              </h2>
+        <div className="keychain-sleeve__facts">
+          <span>
+            Display settings <strong>
+              {state.device?.applied_version === state.settings.version
+                ? "applied"
+                : state.settings.version ? "waiting to sync" : "not configured"}
+            </strong>
+          </span>
+          {state.device?.last_seen && (
+            <span>Last seen {new Date(state.device.last_seen).toLocaleString()}</span>
+          )}
+        </div>
+      </section>
+      <section className="keychain-tracklist" aria-labelledby="keychain-tracklist-title">
+        <header className="keychain-tracklist__heading">
+          <span><ListMusic size={17} aria-hidden="true" /></span>
+          <h2 id="keychain-tracklist-title">Setup tracklist</h2>
+        </header>
+        <ol role="list">
+          <li className="keychain-track">
+            <span className="keychain-track__number" aria-hidden="true">01</span>
+            <div className="keychain-track__content">
+              <h3>Upload the firmware <Cpu size={21} aria-hidden="true" /></h3>
               <p>
                 In Arduino IDE choose <strong>XIAO_ESP32S3</strong>. Open the
                 sketch, install the libraries listed in the setup guide, then
                 upload over USB.
               </p>
               <a className="button subtle" href="/api/firmware" download>
-                <ArrowDownToLine size={18} />
+                <ArrowDownToLine size={18} aria-hidden="true" />
                 Download Arduino sketch
               </a>
             </div>
-          </section>
-          <section className="glass step-panel">
-            <span className="step-number">02</span>
-            <div>
-              <h2>
-                <KeyRound size={21} />
-                Link your account
-              </h2>
+          </li>
+          <li className="keychain-track">
+            <span className="keychain-track__number" aria-hidden="true">02</span>
+            <div className="keychain-track__content">
+              <h3>Link your account <KeyRound size={21} aria-hidden="true" /></h3>
               <p>
-                Create a private key for your single keychain. You’ll enter it
-                on the keychain’s local setup page.
+                Create a private device key to enter on the keychain’s setup page.
               </p>
               {!state.profile ? (
                 <Link className="button primary" href="/login">
                   Connect Spotify
-                  <ArrowRight size={17} />
+                  <ArrowRight size={17} aria-hidden="true" />
                 </Link>
               ) : (
                 <button
@@ -145,16 +137,14 @@ export function Keychain() {
               )}
               {reset && (
                 <div className="inline-confirm">
-                  <p>
-                    Replacing the key disconnects the current firmware until you
-                    enter the new key.
-                  </p>
-                  <button className="text-button" onClick={generate}>
+                  <p>Enter the replacement key on your keychain to reconnect it.</p>
+                  <button className="text-button" onClick={generate} disabled={busy}>
                     Replace key
                   </button>
                   <button
                     className="text-button"
                     onClick={() => setReset(false)}
+                    disabled={busy}
                   >
                     Cancel
                   </button>
@@ -166,43 +156,36 @@ export function Keychain() {
                   <button
                     onClick={copy}
                     className="round-button"
-                    aria-label="Copy device key"
+                    aria-label={copied ? "Device key copied" : "Copy device key"}
                   >
                     {copied ? <Check size={17} /> : <Copy size={17} />}
                   </button>
                 </div>
               )}
-              <p className="form-message" role="status">
-                {message}
-              </p>
+              <p className="form-message" role="status">{message}</p>
             </div>
-          </section>
-          <section className="glass step-panel">
-            <span className="step-number">03</span>
-            <div>
-              <h2>
-                <Wifi size={21} />
-                Join your hotspot
-              </h2>
+          </li>
+          <li className="keychain-track">
+            <span className="keychain-track__number" aria-hidden="true">03</span>
+            <div className="keychain-track__content">
+              <h3>Join your hotspot <Wifi size={21} aria-hidden="true" /></h3>
               <p>
-                The LCD shows a <strong>Keychain-Setup</strong> network and its
-                password. Join it, then open <strong>http://192.168.4.1</strong>
-                .
+                Join the <strong>Keychain-Setup</strong> network with the password
+                shown on the LCD, then open <strong>http://192.168.4.1</strong>.
               </p>
               <p>
-                Enter your hotspot name, password, device key, and this
-                website’s <strong>public HTTPS address</strong>. Save, switch
-                back, and enable your phone hotspot.
+                Enter your hotspot name, password, device key, and this website’s
+                public HTTPS address. Save your settings, then turn your phone
+                hotspot back on.
               </p>
-              <p className="field-help">
-                On iPhone, enable Allow Others to Join. Use Maximize
-                Compatibility for 2.4 GHz. A long press on the screen button
-                reopens setup; your hotspot password stays on the ESP32.
+              <p>
+                On iPhone, turn on Allow Others to Join and Maximize Compatibility.
+                Hold the screen button to reopen setup.
               </p>
             </div>
-          </section>
-        </div>
-      </div>
+          </li>
+        </ol>
+      </section>
     </section>
   );
 }

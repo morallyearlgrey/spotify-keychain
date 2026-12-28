@@ -1,55 +1,54 @@
 "use client";
+
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { CassetteTape, KeyRound, LogIn, Monitor, UserRound } from "lucide-react";
 import { isProtectedPage } from "@/lib/auth-flow";
-import { ArrowUpRight } from "lucide-react";
 import { useApp } from "./app-provider";
-const items = [
-  { href: "/", label: "Home" },
-  { href: "/displays", label: "Displays" },
-  { href: "/keychain", label: "Keychain" },
-  { href: "/account", label: "Account" },
+
+const home = { href: "/", label: "charmix", icon: CassetteTape };
+const accountItems = [
+  home,
+  { href: "/displays", label: "Displays", icon: Monitor },
+  { href: "/keychain", label: "Keychain", icon: KeyRound },
+  { href: "/account", label: "Account", icon: UserRound },
 ];
+const guestItems = [home, { href: "/login", label: "Sign in", icon: LogIn }];
+
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const { state, loading } = useApp();
   const router = useRouter();
+  const links = state.profile ? accountItems : guestItems;
+
   useEffect(() => {
-    if (!loading && !state.profile && isProtectedPage(path))
-      router.replace("/");
+    if (!loading && !state.profile && isProtectedPage(path)) router.replace("/");
   }, [loading, state.profile, path, router]);
+
   return (
     <>
-      <header className="site-header">
-        <Link href="/" className="brand" aria-label="pocket home">
-          pocket.
-        </Link>
-        <nav className="navigation" aria-label="Main navigation">
-          {items
-            .filter((item) => item.href === "/" || !!state.profile)
-            .map(({ href, label }) => {
-              const active =
-                href === "/" ? path === "/" : path.startsWith(href);
-              return (
-                <Link
-                  key={href}
-                  href={href}
-                  className={active ? "nav-item active" : "nav-item"}
-                  aria-current={active ? "page" : undefined}
-                >
-                  {label}
-                </Link>
-              );
-            })}
-          {!state.profile && (
-            <Link className="nav-signin" href="/login">
-              Sign in <ArrowUpRight size={15} />
-            </Link>
-          )}
+      <header className="charmix-header">
+        <nav className="charmix-nav" aria-label="Main navigation">
+          {links.map(({ href, label, icon: Icon }) => {
+            const active = path === href || (href !== "/" && path.startsWith(href + "/"));
+            return (
+              <Link
+                key={href}
+                href={href}
+                className="charmix-nav__link"
+                data-home={href === "/" ? "true" : undefined}
+                aria-label={href === "/" ? "charmix home" : label}
+                aria-current={active ? "page" : undefined}
+              >
+                <Icon size={21} strokeWidth={2} aria-hidden="true" />
+                <span>{label}</span>
+              </Link>
+            );
+          })}
         </nav>
       </header>
-      <main id="main-content">
+      <main id="main-content" className="charmix-main">
         {state.profile && (state.error || state.playback_error) && (
           <div className="service-message" role="status">
             {state.error || state.playback_error}
@@ -57,10 +56,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
         )}
         {children}
       </main>
-      <footer className="site-footer">
-        <span>A little music. A little closer.</span>
-        <Link href="/privacy">Privacy</Link>
-      </footer>
     </>
   );
 }

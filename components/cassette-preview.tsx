@@ -2,26 +2,50 @@
 
 import type { Playback } from "@/lib/types";
 import { useState } from "react";
-import { cassetteBackground, cassetteInk, cassetteLabel, labelLines } from "@/lib/cassette";
+import {
+  CASSETTE_FALLBACK_STRIPES,
+  cassetteBackground,
+  cassetteInk,
+  cassetteLabel,
+  labelLines,
+} from "@/lib/cassette";
+import { HEX_COLOR } from "@/lib/display-theme";
 import { clock, displayedProgress } from "@/lib/validation";
 
-function Reel({ x, radius }: { x: number; radius: number }) {
+const stripePaths = [
+  "M266 0h13l-120 240h-13Z",
+  "M281 0h13l-120 240h-13Z",
+  "M296 0h13l-120 240h-13Z",
+];
+
+function Reel({ x, radius, rim }: { x: number; radius: number; rim: string }) {
+  const y = 76;
   return (
     <g>
-      <circle cx={x} cy="116" r={radius} fill="#6f5143" stroke="#322a28" strokeWidth="2" />
-      <circle cx={x} cy="116" r="17" fill="#eee9dc" stroke="#a9b5a8" strokeWidth="2" />
-      <g className="cassette-reel" style={{ transformOrigin: `${x}px 116px` }}>
+      <circle cx={x} cy={y} r={radius} fill="#6f5143" stroke="#322a28" strokeWidth="2" />
+      <circle cx={x} cy={y} r="18" fill={rim} stroke="#a9a497" strokeWidth="2" />
+      <g className="cassette-reel" style={{ transformOrigin: `${x}px ${y}px` }}>
         {[0, 60, 120, 180, 240, 300].map((angle) => (
-          <path key={angle} d={`M${x - 2} 101h4v9h-4z`} fill="#34433c" transform={`rotate(${angle} ${x} 116)`} />
+          <path
+            key={angle}
+            d={`M${x - 2.5} ${y - 16}h5v9h-5z`}
+            fill="#3b332a"
+            transform={`rotate(${angle} ${x} ${y})`}
+          />
         ))}
       </g>
-      <circle cx={x} cy="116" r="6" fill="#34433c" />
-      <circle cx={x} cy="116" r="2.5" fill="#e6e8db" />
+      <circle cx={x} cy={y} r="6" fill="#3b332a" />
+      <circle cx={x} cy={y} r="2.5" fill="#e6e8db" />
     </g>
   );
 }
 
-export function CassettePreview({ playback, sample, stale, now }: {
+export function CassettePreview({
+  playback,
+  sample,
+  stale,
+  now,
+}: {
   playback?: Playback | null;
   sample: boolean;
   stale: boolean;
@@ -30,56 +54,81 @@ export function CassettePreview({ playback, sample, stale, now }: {
   const [started] = useState(() => Date.now());
   const background = cassetteBackground(playback?.background_color);
   const ink = cassetteInk(background);
+  const edge = `color-mix(in srgb, ${background}, #191919 53%)`;
+  const window = `color-mix(in srgb, ${background}, #191919 86%)`;
+  const rim = `color-mix(in srgb, ${background}, #ece7d9 48%)`;
+  const note = `color-mix(in srgb, ${background}, #fffbee 82%)`;
+  const duration = playback?.duration_ms ?? 0;
   const progress = playback ? displayedProgress(playback, now || playback.fetched_at) : 0;
-  const ratio = playback ? progress / Math.max(1, playback.duration_ms) : 0;
-  const lines = labelLines(cassetteLabel(playback?.title || "", playback?.artist || ""));
-  const pages = Math.ceil(lines.length / 3);
-  const page = Math.floor(Math.max(0, now - started) / 4000) % pages;
-  const status = stale ? "OFFLINE" : !playback ? "READY WHEN YOU ARE" : playback.is_playing || sample ? "PLAYING" : "PAUSED";
+  const ratio = progress / Math.max(1, duration);
+  const label = cassetteLabel(playback?.title || "", playback?.artist || "");
+  const lines = labelLines(label, 248);
+  const pageCount = Math.ceil(lines.length / 2);
+  const page = Math.floor(Math.max(0, now - started) / 4000) % pageCount;
+  const playing = (sample || Boolean(playback?.is_playing)) && !stale;
+  const status = stale ? "OFFLINE" : !playback ? "READY" : playing ? "PLAYING" : "PAUSED";
 
   return (
-    <div className="lcd-screen cassette-screen" data-playing={(sample || !!playback?.is_playing) && !stale}>
-      <svg className="cassette-art" viewBox="0 0 240 320" role="img" aria-label={`Cassette display. ${cassetteLabel(playback?.title || "", playback?.artist || "")}. ${status.toLowerCase()}.`}>
-        <rect className="cassette-backdrop" width="240" height="320" fill={background} />
-        <g fill={ink} className="cassette-small-print">
-          <text x="13" y="23">Spotify / Cassette</text>
-          <text x="13" y="306">{status}</text>
-          <text x="227" y="306" textAnchor="end">SIDE A</text>
-        </g>
-        <rect x="10" y="43" width="220" height="218" rx="9" fill="#242b28" stroke="#111a16" strokeWidth="2" />
-        <rect x="17" y="50" width="206" height="204" rx="5" fill="#333c36" stroke="#667267" />
-        <path d="M22 59h196v19H22z" fill="#e7b1a8" />
-        <path d="M22 73h196v5H22z" fill="#d5b953" />
-        <g className="cassette-small-print" fill="#27362e">
-          <text x="30" y="69">POCKET MIX</text>
-          <text x="210" y="69" textAnchor="end">STEREO</text>
-        </g>
-        <rect x="23" y="85" width="194" height="64" rx="11" fill="#18221c" stroke="#89978b" />
-        <path d="M97 93h46v46H97z" fill="#7a8071" />
-        <path d="M102 93h17v46h-17z" fill="#a5a797" />
-        <path d="M119 93h10v46h-10z" fill="#c2bcaa" />
-        <Reel x={65} radius={27 - ratio * 5} />
-        <Reel x={175} radius={22 + ratio * 5} />
-        <rect x="23" y="161" width="194" height="77" rx="2" fill="#f6efdc" />
-        {[184, 205, 226].map((y) => <path key={y} d={`M31 ${y}h178`} stroke="#c0c6b7" strokeWidth="0.65" />)}
+    <div className="lcd-screen cassette-screen" data-playing={playing}>
+      <svg
+        className="cassette-art"
+        viewBox="0 0 320 240"
+        role="img"
+        aria-label={`Cassette display. ${label}. ${status.toLowerCase()}.`}
+      >
+        <rect className="cassette-backdrop" width="320" height="240" fill={background} />
+        {stripePaths.map((path, index) => {
+          const color = playback?.cassette_stripes?.[index];
+          return (
+            <path
+              key={path}
+              d={path}
+              fill={color && HEX_COLOR.test(color) ? color : CASSETTE_FALLBACK_STRIPES[index]}
+            />
+          );
+        })}
+        <rect x="4" y="4" width="312" height="232" rx="8" fill="none" stroke={edge} />
+        <path d="M30 26h260M30 31h260" stroke={ink} opacity="0.45" />
+        <rect x="34" y="42" width="252" height="68" rx="16" fill={window} stroke={edge} />
+        <rect x="126" y="52" width="68" height="48" rx="4" fill="#544233" />
+        {Array.from({ length: 13 }, (_, index) => (
+          <path key={index} d={`M${131 + index * 5} 55v42`} stroke="#302924" />
+        ))}
+        <Reel x={82} radius={28 - ratio * 5} rim={rim} />
+        <Reel x={238} radius={23 + ratio * 5} rim={rim} />
+
+        <rect x="24" y="119" width="272" height="62" rx="2" fill={note} />
+        {[146, 167].map((y) => (
+          <path key={y} d={`M35 ${y}h250`} stroke="#b8b29d" strokeWidth="0.65" />
+        ))}
         <g fill="#26352f" className="cassette-handwriting">
-          {lines.slice(page * 3, page * 3 + 3).map((line, i) => <text key={i} x="33" y={182 + i * 21}>{line}</text>)}
+          {lines.slice(page * 2, page * 2 + 2).map((line, index) => (
+            <text key={index} x="36" y={143 + index * 21}>{line}</text>
+          ))}
         </g>
-        {pages > 1 && <text x="210" y="233" textAnchor="end" fill="#6b7567" fontSize="6">{page + 1}/{pages}</text>}
-        <path d="M79 244h82l8 17H71z" fill="#4d594f" stroke="#7b887a" />
-        {[82, 158].map((x) => <circle key={x} cx={x} cy="253" r="3" fill="#17231b" />)}
-        {[[18, 51], [222, 51], [18, 253], [222, 253]].map(([x, y]) => (
+        {pageCount > 1 && (
+          <text x="284" y="177" textAnchor="end" fill="#49534b" fontSize="6">
+            {page + 1}/{pageCount}
+          </text>
+        )}
+
+        <path d="M24 196h272" stroke={ink} strokeWidth="4" opacity="0.28" />
+        {ratio > 0 && <path d={`M24 196h${272 * ratio}`} stroke={ink} strokeWidth="4" />}
+        <g className="cassette-small-print" fill={ink}>
+          <text x="24" y="213">{clock(progress)}</text>
+          <text x="160" y="213" textAnchor="middle">{status}</text>
+          <text x="296" y="213" textAnchor="end">{clock(duration)}</text>
+        </g>
+        <path d="M89 221h142l10 19H79z" fill={ink} opacity="0.6" />
+        {[109, 211].map((x) => (
+          <circle key={x} cx={x} cy="231" r="3" fill={background} />
+        ))}
+        {[[13, 13], [307, 13], [13, 226], [307, 226]].map(([x, y]) => (
           <g key={`${x}-${y}`}>
-            <circle cx={x} cy={y} r="3" fill="#a2aca0" />
-            <path d={`M${x - 1.5} ${y}h3M${x} ${y - 1.5}v3`} stroke="#354238" strokeWidth="0.7" />
+            <circle cx={x} cy={y} r="4" fill="#d7cdb9" stroke="#3b332a" />
+            <path d={`M${x - 2} ${y}h4M${x} ${y - 2}v4`} stroke="#3b332a" />
           </g>
         ))}
-        <path d="M14 279h212" stroke={ink} strokeWidth="2" opacity="0.25" />
-        <path d={`M14 279h${212 * Math.min(1, Math.max(0, ratio))}`} stroke={ink} strokeWidth="2" />
-        <g className="cassette-small-print" fill={ink}>
-          <text x="14" y="292">{clock(progress)}</text>
-          <text x="226" y="292" textAnchor="end">{clock(playback?.duration_ms || 0)}</text>
-        </g>
       </svg>
     </div>
   );

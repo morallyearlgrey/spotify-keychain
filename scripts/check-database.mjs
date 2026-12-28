@@ -57,10 +57,12 @@ try {
         "select public.acquire_spotify_refresh($1)", [first],
         "Authenticated users cannot acquire token refresh leases",
       );
+      const setPalette = "select public.set_playback_artwork_palette($1,$2,$3,$4,$5::text[])";
+      const stripes = ["#bd5a44", "#d39a55", "#496448"];
       await assertPermissionDenied(
-        "select public.set_playback_artwork_color($1,$2,$3,$4)",
-        [first, "track-current", "https://example.test/current.jpg", "#aabbcc"],
-        "Authenticated users cannot update artwork colors",
+        setPalette,
+        [first, "track-current", "https://example.test/current.jpg", "#aabbcc", stripes],
+        "Authenticated users cannot update the cassette palette",
       );
       await tx.unsafe("reset role");
       await tx.unsafe(
@@ -120,8 +122,8 @@ try {
         [payload.track_id, "https://example.test/stale.jpg"],
       ]) {
         await tx.unsafe(
-          "select public.set_playback_artwork_color($1,$2,$3,$4)",
-          [first, track, artwork, "#abcdef"],
+          setPalette,
+          [first, track, artwork, "#abcdef", stripes],
         );
         const [afterStale] = await tx.unsafe(
           "select payload,fetched_at,lease_until from public.playback_snapshots where user_id=$1", [first],
@@ -129,14 +131,15 @@ try {
         assert.deepEqual(afterStale, beforeColor, "Stale track or artwork must leave the snapshot unchanged");
       }
       await tx.unsafe(
-        "select public.set_playback_artwork_color($1,$2,$3,$4)",
-        [first, payload.track_id, payload.artwork, "#abcdef"],
+        setPalette,
+        [first, payload.track_id, payload.artwork, "#abcdef", stripes],
       );
       const [afterColor] = await tx.unsafe(
         "select payload,fetched_at,lease_until from public.playback_snapshots where user_id=$1", [first],
       );
-      assert.deepEqual(afterColor.payload, { ...payload, background_color: "#abcdef" },
-        "Matching artwork updates only the background color, retaining progress and metadata");
+      assert.deepEqual(afterColor.payload, {
+        ...payload, background_color: "#abcdef", cassette_stripes: stripes,
+      }, "Matching artwork updates only the cassette colors, retaining progress and metadata");
       assert.deepEqual(afterColor.fetched_at, beforeColor.fetched_at, "Artwork analysis must not refresh the snapshot timestamp");
       assert.equal(afterColor.lease_until, beforeColor.lease_until, "Artwork analysis must not alter the poll lease");
       const refresh = await tx.unsafe(
@@ -156,7 +159,7 @@ try {
       if (!e.tested) throw e;
     });
   console.log(
-    "PASS: RLS isolation, credential/service RPC denial, version trigger, adaptive poll/refresh leases, guarded artwork color updates; all fixtures rolled back.",
+    "PASS: RLS isolation, credential/service RPC denial, version trigger, adaptive poll/refresh leases, guarded cassette palette updates; all fixtures rolled back.",
   );
 } finally {
   await sql.end({ timeout: 2 });

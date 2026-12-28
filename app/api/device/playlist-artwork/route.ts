@@ -77,6 +77,7 @@ export async function GET(request: Request) {
         );
     }
     const image = await sharp(bytes, { limitInputPixels: 16000000 })
+      .autoOrient()
       .resize(184, 184, {
         fit: "contain",
         background: getDisplayColors(settings, "playlist").primary,

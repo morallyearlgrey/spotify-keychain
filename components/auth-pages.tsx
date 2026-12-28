@@ -38,12 +38,8 @@ export function AuthChoice() {
   return (
     <section className="auth-page auth-choice">
       <ColorRule />
-      <h1>
-        Your next side
-        <br />
-        starts here.
-      </h1>
-      <p className="auth-subtitle">A home for the music you take with you.</p>
+      <h1 className="page-title">Get started</h1>
+      <p className="auth-subtitle">Connect your Spotify account to set up Charmix.</p>
       <div className="auth-panel">
         <Link className="button primary full" href="/login">
           Sign in
@@ -55,7 +51,6 @@ export function AuthChoice() {
         </Link>
         <SpotifySignupLink />
       </div>
-      <p className="auth-note">One Spotify account. One little pocket.</p>
     </section>
   );
 }
@@ -71,33 +66,15 @@ export function AuthPage({ signup = false }: { signup?: boolean }) {
   return (
     <section className="auth-page">
       <ColorRule />
-      <h1>
-        {finish ? (
-          <>
-            Make it
-            <br />
-            yours.
-          </>
-        ) : signup ? (
-          <>
-            A little more
-            <br />
-            you.
-          </>
-        ) : (
-          <>
-            Your music,
-            <br />
-            anywhere.
-          </>
-        )}
+      <h1 className="page-title">
+        {finish ? "Finish setup" : signup ? "Create an account" : "Sign in"}
       </h1>
       <p className="auth-subtitle">
         {finish
-          ? "Spotify connected. Finish your pocket account."
+          ? "Spotify is connected. Choose your Charmix display name."
           : signup
-            ? "Create your pocket account with Spotify."
-            : "Sign in to your pocket account."}
+            ? "Create your Charmix account with Spotify."
+            : "Use Spotify to sign in to Charmix."}
       </p>
       <div className="auth-panel">
         {finish ? (

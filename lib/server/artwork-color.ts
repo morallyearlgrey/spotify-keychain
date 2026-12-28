@@ -1,21 +1,21 @@
 import "server-only";
 import sharp from "sharp";
-import { CASSETTE_FALLBACK_COLOR, coverColor } from "../cassette";
+import { paletteFromCover, type CassettePalette } from "../cassette";
+import { spotifyArtworkUrl } from "../playlist-assets";
 
-const colors = new Map<string, Promise<string>>();
+const palettes = new Map<string, Promise<CassettePalette | null>>();
 
-async function readColor(artwork: string): Promise<string> {
-  const url = new URL(artwork);
-  if (url.protocol !== "https:" || url.hostname !== "i.scdn.co" || url.port)
-    return CASSETTE_FALLBACK_COLOR;
+async function readPalette(artwork: string): Promise<CassettePalette | null> {
+  const url = spotifyArtworkUrl(artwork);
+  if (!url) return null;
   const response = await fetch(url, {
     redirect: "error",
     signal: AbortSignal.timeout(2500),
   });
-  if (!response.ok || !response.body) return CASSETTE_FALLBACK_COLOR;
+  if (!response.ok || !response.body) return null;
   const max = 5_000_000;
   if (Number(response.headers.get("content-length")) > max)
-    return CASSETTE_FALLBACK_COLOR;
+    return null;
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -26,7 +26,7 @@ async function readColor(artwork: string): Promise<string> {
       total += value.byteLength;
       if (total > max) {
         await reader.cancel();
-        return CASSETTE_FALLBACK_COLOR;
+        return null;
       }
       chunks.push(value);
     }
@@ -34,20 +34,26 @@ async function readColor(artwork: string): Promise<string> {
     reader.releaseLock();
   }
   const pixels = await sharp(Buffer.concat(chunks), { limitInputPixels: 16_000_000 })
-    .resize(32, 32, { fit: "inside" }).removeAlpha().png().toBuffer();
-  const { dominant } = await sharp(pixels).stats();
-  return coverColor(dominant.r, dominant.g, dominant.b);
+    .resize(32, 32, { fit: "inside" })
+    .toColourspace("srgb")
+    .removeAlpha()
+    .raw()
+    .toBuffer();
+  return paletteFromCover(pixels);
 }
 
-export function artworkColor(artwork: string | null): Promise<string> {
-  if (!artwork) return Promise.resolve(CASSETTE_FALLBACK_COLOR);
-  const existing = colors.get(artwork);
+export function artworkPalette(artwork: string): Promise<CassettePalette | null> {
+  const existing = palettes.get(artwork);
   if (existing) return existing;
-  if (colors.size >= 64) colors.delete(colors.keys().next().value!);
-  const color = readColor(artwork).catch(() => CASSETTE_FALLBACK_COLOR).then((value) => {
-    if (value === CASSETTE_FALLBACK_COLOR) colors.delete(artwork);
-    return value;
+  if (palettes.size >= 64) palettes.delete(palettes.keys().next().value!);
+  const palette = readPalette(artwork).catch(() => null);
+  palettes.set(artwork, palette);
+  // Briefly cache failures so an unavailable image doesn't get retried every poll.
+  void palette.then((value) => {
+    if (value) return;
+    setTimeout(() => {
+      if (palettes.get(artwork) === palette) palettes.delete(artwork);
+    }, 60_000).unref();
   });
-  colors.set(artwork, color);
-  return color;
+  return palette;
 }

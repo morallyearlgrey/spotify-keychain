@@ -75,8 +75,8 @@ export function Account() {
   return (
     <section className="account-page">
       <header className="account-heading">
-        <h1>Your corner.</h1>
-        <p>A few things that make it yours.</p>
+        <h1 className="page-title">Account</h1>
+        <p>Manage your Spotify connection and display settings.</p>
       </header>
       <div className="account-ledger">
         <form
@@ -97,7 +97,7 @@ export function Account() {
             required
           />
           <p id="display-name-help" className="account-field-help">
-            Your name in pocket. Your Spotify name stays the same.
+            Your Charmix display name is separate from your Spotify name.
           </p>
           <div className="account-connection">
             <SpotifyIcon size={70} />

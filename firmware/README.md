@@ -52,7 +52,7 @@ The device state endpoint supplies the selected mode, formatted title, primary/s
 
 - Now playing uses the primary background, a readable black/white text color, Spotify header, 184×184 album cover, and secondary-color progress bar.
 - Jam uses the formatted “join …'s jam!” title and a secondary-color border around the black/white QR. The four-module white quiet zone is preserved.
-- Playlist uses the formatted “add songs to …!” title and a 184×184 square cover fitted without cropping. Its full-width bottom panel and 232×58 Spotify Code share the playlist's primary color, with a thin secondary-color divider. The image retains its complete logo and quiet zones. A Spotify Code opens the playlist, and the separate invitation grants collaboration permissions.
+- **Shared Playlist** can show a 232×58 Spotify Code linking to the playlist, with its 184×184 cover above. When a collaboration invite is selected and saved, the screen instead shows a standard QR code for the full invitation and a 92×92 cover thumbnail. Scan the Spotify Code in Spotify or the invitation QR with a phone camera. The invitation QR has a white quiet zone and at least two LCD pixels per module. Spotify covers retain their proportions. Custom cover uploads fill the square.
 
 The backend provides baseline JPEGs through authenticated `/api/device/artwork`, `/api/device/playlist-artwork`, and `/api/device/playlist-code` paths. The firmware downloads asset bytes in its network worker, then decodes/draws on the main loop. No album artwork or music audio is stored in the sketch.
 The stock Adafruit font supports ASCII. Non-ASCII names currently display fallback question marks; Unicode font support is a future enhancement.

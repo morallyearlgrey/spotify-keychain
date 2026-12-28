@@ -761,12 +761,85 @@ bool beginRequest(HTTPClient& http,WiFiClientSecure& client,String route){
  http.setConnectTimeout(5000);
  return http.begin(client,backend+route);
 }
-bool drawAsset(const String* bytes,int x,int y,int maxWidth,int maxHeight){
+bool drawAsset(const String* bytes,int x,int y,int maxWidth,int maxHeight,uint8_t scale=1){
  if(!bytes||!bytes->length())return false;
  uint16_t width=0,height=0;
  const uint8_t* data=(const uint8_t*)bytes->c_str();
  if(TJpgDec.getJpgSize(&width,&height,data,bytes->length())!=JDR_OK||!width||!height||width>maxWidth||height>maxHeight)return false;
- return TJpgDec.drawJpg(x,y,data,bytes->length())==JDR_OK;
+ if (scale != 1) TJpgDec.setJpgScale(scale);
+ const bool drawn = TJpgDec.drawJpg(x,y,data,bytes->length()) == JDR_OK;
+ if (scale != 1) TJpgDec.setJpgScale(1);
+ return drawn;
+}
+int qrNibble(char character) {
+  if (character >= '0' && character <= '9') return character - '0';
+  if (character >= 'a' && character <= 'f') return character - 'a' + 10;
+  return -1;
+}
+bool drawPackedQr(JsonVariantConst qr, int areaY, int areaSize, int border, int minScale) {
+  constexpr int quietZone = 4;
+  const int size = qr["size"] | 0;
+  if (size <= 0 || size > 100) return false;
+  const int paddedSize = size + 2 * quietZone;
+  const int scale = areaSize / paddedSize;
+  if (scale < minScale) return false;
+  JsonArrayConst rows = qr["rows"].as<JsonArrayConst>();
+  const size_t rowLength = (size + 3) / 4;
+  if (rows.size() != size) return false;
+  for (int row = 0; row < size; row++) {
+    const char* packed = rows[row].as<const char*>();
+    if (!packed || strlen(packed) != rowLength) return false;
+    for (size_t index = 0; index < rowLength; index++) {
+      if (qrNibble(packed[index]) < 0) return false;
+    }
+  }
+
+  const int side = paddedSize * scale;
+  const int x = (lcd.width() - side) / 2;
+  const int y = areaY + (areaSize - side) / 2;
+  lcd.fillRect(x - border, y - border, side + 2 * border, side + 2 * border, displayAccent);
+  lcd.fillRect(x, y, side, side, WHITE);
+  lcd.startWrite();
+  for (int row = 0; row < size; row++) {
+    const char* packed = rows[row].as<const char*>();
+    for (int column = 0; column < size; column++) {
+      const int nibble = qrNibble(packed[column / 4]);
+      if (nibble & (1 << (3 - column % 4))) {
+        lcd.writeFillRect(x + (column + quietZone) * scale,
+          y + (row + quietZone) * scale, scale, scale, 0);
+      }
+    }
+  }
+  lcd.endWrite();
+  return true;
+}
+bool renderPlaylistInvite(JsonDocument& doc, const String* cover, bool coverExpected, bool assetsFinished) {
+  constexpr int coverSize = 184;
+  constexpr int thumbSize = coverSize / 2;
+  constexpr int thumbX = (240 - thumbSize) / 2;
+  constexpr int thumbY = 39;
+  wrappedTitle(doc["title"] | "add songs to your playlist!", 12, 7, 216, 3, 1);
+  lcd.drawRect(thumbX - 1, thumbY - 1, thumbSize + 2, thumbSize + 2, displayAccent);
+
+  bool coverReady = true;
+  if (coverExpected) {
+    coverReady = drawAsset(cover, thumbX, thumbY, coverSize, coverSize, 2);
+    if (!coverReady) {
+      line(assetsFinished ? "Unavailable" : "Loading cover", assetsFinished ? 84 : 81,
+        83, 1, displayMuted);
+    }
+  } else {
+    line("Playlist cover", 78, 83, 1, displayMuted);
+  }
+
+  const bool qrReady = drawPackedQr(doc["qr"], 133, 174, 2, 2);
+  if (qrReady) {
+    line("Scan with your camera", 12, 310, 1, displayMuted);
+  } else {
+    line("Invitation unavailable", 12, 204, 1, displayMuted);
+    line("Update the link online.", 12, 218, 1, displayMuted);
+  }
+  return coverReady && qrReady;
 }
 bool renderFrame(JsonDocument& doc,const String* cover,const String* code,bool coverExpected,bool codeExpected,bool assetsFinished){
  uint8_t rotation = lastMode == "cassette" ? LANDSCAPE : PORTRAIT;
@@ -788,6 +861,8 @@ bool renderFrame(JsonDocument& doc,const String* cover,const String* code,bool c
    line(p["title"].as<String>(),14,232,2,displayFg,17);
    line(p["artist"].as<String>(),14,258,1,displayMuted,34);
   }
+ } else if (lastMode == "playlist" && strcmp(doc["playlist_code_mode"] | "share", "collaborate") == 0) {
+  complete = renderPlaylistInvite(doc, cover, coverExpected, assetsFinished);
  } else if (lastMode == "playlist") {
   constexpr int coverSize = 184;
   constexpr int coverX = (240 - coverSize) / 2;
@@ -795,7 +870,7 @@ bool renderFrame(JsonDocument& doc,const String* cover,const String* code,bool c
   constexpr int codeY = 256;
 
   wrappedTitle(doc["title"] | "add songs to your playlist!", 12, 7, 216, 3, 1);
-  // The cover is a full, uncropped server-rendered square. Keep the frame outside it.
+  // Draw the server-rendered square with its frame outside the image.
   lcd.drawRect(coverX - 1, coverY - 1, coverSize + 2, coverSize + 2, displayAccent);
   if (coverExpected) {
     if (!drawAsset(cover, coverX, coverY, coverSize, coverSize)) {
@@ -822,17 +897,7 @@ bool renderFrame(JsonDocument& doc,const String* cover,const String* code,bool c
   wrappedTitle(doc["title"]|"join your jam!",12,32,216,3,2);
   int n=doc["qr"]["size"]|0;
   if(n>0&&n<=100){
-   int scale=216/(n+8),side=(n+8)*scale;
-   int x=(240-side)/2,y=78+(216-side)/2;
-   lcd.fillRect(x-4,y-4,side+8,side+8,displayAccent);lcd.fillRect(x,y,side,side,WHITE);
-   for(int row=0;row<n;row++){
-    String packed=doc["qr"]["rows"][row].as<String>();
-    if(packed.length()<(size_t)((n+3)/4)){complete=false;break;}
-    for(int col=0;col<n;col++){
-     char c=packed[col/4];int nibble=(c>='a'&&c<='f')?c-'a'+10:(c>='0'&&c<='9')?c-'0':0;
-     if(nibble & (1<<(3-col%4)))lcd.fillRect(x+(col+4)*scale,y+(row+4)*scale,scale,scale,0);
-    }
-   }
+   complete = drawPackedQr(doc["qr"], 78, 216, 4, 1);
    line("Scan to join in Spotify",48,306,1,displayMuted,30);
   }else{line("Add an invitation",14,130,2,displayFg,18);line("Choose a link on your website.",14,166,1,displayMuted,35);}
  }
@@ -876,7 +941,7 @@ void applyState(NetworkReply& reply){
  String palette = cassettePaletteKey(doc);
  String primary=doc["primary_color"]|"#101714",secondary=doc["secondary_color"]|"#1ed760";
  String song=String(doc["playback"]["title"]|""),artist=String(doc["playback"]["artist"]|"");
- String paths=String(doc["artwork_path"]|"")+"|"+String(doc["playlist_artwork_path"]|"")+"|"+String(doc["spotify_code_path"]|"")+"|"+String(doc["playback"]["artwork"]|"");
+ String paths=String(doc["artwork_path"]|"")+"|"+String(doc["playlist_artwork_path"]|"")+"|"+String(doc["spotify_code_path"]|"")+"|"+String(doc["playback"]["artwork"]|"")+"|"+String(doc["playlist_code_mode"]|"share");
  bool changed=version!=frameVersion||track!=lastTrack||mode!=lastMode||String(doc["title"]|"")!=lastTitle||palette!=lastCassettePalette||primary!=lastPrimary||secondary!=lastSecondary||paths!=lastAssetPaths||song!=lastSongTitle||artist!=lastArtist;
  uint8_t mask=(reply.cover&&reply.cover->length()?1:0)|(reply.code&&reply.code->length()?2:0);
  bool redraw=!hasFrame||changed||(reply.assetsIncluded&&(mask!=lastAssetMask||(!frameComplete&&reply.finished!=lastAssetsFinished)));
@@ -1047,7 +1112,7 @@ void networkWorker(void*){
    int status=-1;WiFiClientSecure client;HTTPClient http;
    if(beginRequest(http,client,"/api/device/ack")){
     headers(http);http.addHeader("Content-Type","application/json");
-    status=http.POST(String("{\"version\":")+command.version+",\"firmware\":\"charmix-1.3.3-dns-retry\"}");http.end();
+    status=http.POST(String("{\"version\":")+command.version+",\"firmware\":\"charmix-1.4-playlist\"}");http.end();
    }
    NetworkReply reply={ACK_FRAME,status,command.version,nullptr,nullptr,nullptr,true,false,false,false,0};
    xQueueSend(networkReplies,&reply,portMAX_DELAY);continue;
@@ -1083,9 +1148,10 @@ void networkWorker(void*){
     continue;
   }
   String coverPath=mode=="playlist"?String(doc["playlist_artwork_path"]|""):mode=="now_playing"?String(doc["artwork_path"]|""):"";
-  String codePath=mode=="playlist"?String(doc["spotify_code_path"]|""):"";
+  const String playlistCodeMode = doc["playlist_code_mode"] | "share";
+  String codePath=mode=="playlist"&&playlistCodeMode!="collaborate"?String(doc["spotify_code_path"]|""):"";
   bool coverExpected=coverPath.length(),codeExpected=codePath.length();
-  String identity=String(version)+"|"+mode+"|"+String(doc["playback"]["track_id"]|"")+"|"+String(doc["title"]|"")+"|"+cassettePaletteKey(doc)+"|"+String(doc["playback"]["title"]|"")+"|"+String(doc["playback"]["artist"]|"")+"|"+String(doc["playback"]["artwork"]|"");
+  String identity=String(version)+"|"+mode+"|"+playlistCodeMode+"|"+String(doc["playback"]["track_id"]|"")+"|"+String(doc["title"]|"")+"|"+cassettePaletteKey(doc)+"|"+String(doc["playback"]["title"]|"")+"|"+String(doc["playback"]["artist"]|"")+"|"+String(doc["playback"]["artwork"]|"");
   bool include=command.renderAssets&&(command.forceAssets||identity!=lastFrameKey);
   if(!include){sendStateReply(200,body,true,false,coverExpected,codeExpected,"","");continue;}
   String nextCoverKey=coverPath+(mode=="playlist"?"|"+String(version):"|"+String(doc["playback"]["artwork"]|"")),nextCodeKey=codePath+"|"+String(version);
